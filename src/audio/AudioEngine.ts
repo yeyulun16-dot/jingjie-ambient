@@ -1,3 +1,4 @@
+import { createMixVolumes, SOUND_IDS } from '../data/sounds';
 import type { MixVolumes, SoundId } from '../types/mixer';
 import { triggerSingingBowlChime, type ChimeType } from './chime';
 import { createSoundGenerator, type SoundChannelHandle } from './generators';
@@ -10,33 +11,6 @@ interface ActiveChannel {
   readonly handle: SoundChannelHandle;
   readonly gainNode: GainNode;
 }
-
-const ALL_SOUND_IDS: readonly SoundId[] = [
-  'rain',
-  'rainRoof',
-  'thunder',
-  'ocean',
-  'stream',
-  'wind',
-  'fireplace',
-  'birds',
-  'crickets',
-  'cafe',
-  'train',
-  'clock',
-  'whiteNoise',
-  'pinkNoise',
-  'brownNoise',
-  'greenNoise',
-  'fan',
-  'cabin',
-  'keyboard',
-  'vinyl',
-  'spaceDrone',
-  'windChime',
-  'singingBowl',
-  'alphaWave',
-];
 
 const ANALYSER_FFT_SIZE = 256;
 const ANALYSER_SMOOTHING = 0.82;
@@ -88,35 +62,6 @@ function smoothParam(
   param.setTargetAtTime(targetValue, now, timeConstant);
 }
 
-function createInitialVolumes(): MixVolumes {
-  return {
-    rain: 0,
-    rainRoof: 0,
-    thunder: 0,
-    ocean: 0,
-    stream: 0,
-    wind: 0,
-    fireplace: 0,
-    birds: 0,
-    crickets: 0,
-    cafe: 0,
-    train: 0,
-    clock: 0,
-    whiteNoise: 0,
-    pinkNoise: 0,
-    brownNoise: 0,
-    greenNoise: 0,
-    fan: 0,
-    cabin: 0,
-    keyboard: 0,
-    vinyl: 0,
-    spaceDrone: 0,
-    windChime: 0,
-    singingBowl: 0,
-    alphaWave: 0,
-  };
-}
-
 /**
  * Pure Web Audio API procedural ambient sound engine.
  *
@@ -136,7 +81,27 @@ export class AmbientAudioEngine {
 
   private analyserData = new Uint8Array(ANALYSER_FFT_SIZE / 2);
 
-  private readonly volumes: MixVolumes = createInitialVolumes();
+  private readonly volumes: MixVolumes = createMixVolumes();
+  private evolution: MixVolumes | null = null;
+  private readonly visualLevels = createMixVolumes();
+
+  setEvolution(levels: MixVolumes | null): void {
+    if (levels === this.evolution) return;
+    this.evolution = levels;
+    if (!this.ctx || !this.masterPlaying) return;
+    for (const [id, channel] of this.activeChannels) {
+      if (!this.volumes[id]) continue;
+      const level = this.volumes[id] * (levels?.[id] ?? 1);
+      smoothParam(channel.gainNode.gain, volumeToGain(level), this.ctx.currentTime, 0.36);
+      channel.handle.setIntensity?.(level / 100);
+    }
+  }
+
+  getVisualLevels(base: MixVolumes): MixVolumes {
+    if (!this.evolution) return base;
+    for (const id of SOUND_IDS) this.visualLevels[id] = base[id] * this.evolution[id];
+    return this.visualLevels;
+  }
   private readonly activeChannels = new Map<SoundId, ActiveChannel>();
   private readonly teardownTimers = new Map<SoundId, number>();
 
@@ -250,7 +215,7 @@ export class AmbientAudioEngine {
    * Atomically applies a full 24-channel volume map and desired playing state.
    */
   async applyMix(volumes: MixVolumes, playing: boolean): Promise<void> {
-    for (const id of ALL_SOUND_IDS) {
+    for (const id of SOUND_IDS) {
       this.volumes[id] = clamp(volumes[id] ?? 0, 0, 100);
     }
     await this.setMasterPlaying(playing);
@@ -467,7 +432,7 @@ export class AmbientAudioEngine {
   }
 
   private reconcileAllChannels(): void {
-    for (const id of ALL_SOUND_IDS) {
+    for (const id of SOUND_IDS) {
       this.reconcileChannel(id);
     }
   }
@@ -475,7 +440,7 @@ export class AmbientAudioEngine {
   private reconcileChannel(id: SoundId): void {
     if (!this.ctx || !this.mixBus) return;
 
-    const volume = this.volumes[id];
+    const volume = this.volumes[id] * (this.evolution?.[id] ?? 1);
     const shouldBeActive = this.masterPlaying && volume > 0;
     const existing = this.activeChannels.get(id);
     const now = this.ctx.currentTime;

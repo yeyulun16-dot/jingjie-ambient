@@ -634,6 +634,8 @@ textarea:focus-visible,
 }
 
 .shortcuts-popover {
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
   position: absolute;
   top: calc(100% + 12px);
   right: 0;
@@ -1353,6 +1355,22 @@ textarea:focus-visible,
     linear-gradient(90deg, transparent 43%, var(--brass-bright) 43%, var(--brass-bright) 57%, transparent 57%),
     linear-gradient(180deg, #40434c 0%, #24272f 44%, #16181e 60%, #2b2e36 100%);
   border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.console-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.console-action-btn.history-btn {
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+}
+
+.console-action-btn.history-btn:not(:disabled) {
+  color: var(--brass);
 }
 
 .console-action-btn {
@@ -2880,6 +2898,21 @@ textarea:focus-visible,
     width: 100%;
     justify-content: space-between;
     gap: 8px;
+  }
+
+  .console-actions {
+    width: 100%;
+    border-top: 1px solid var(--hairline-subtle);
+    padding-top: 6px;
+  }
+
+  .console-actions .console-action-btn {
+    height: 32px;
+    min-width: 36px;
+  }
+
+  .console-actions .is-collapse {
+    margin-left: auto;
   }
 
   .micro-fader-group {

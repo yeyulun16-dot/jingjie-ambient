@@ -4,12 +4,15 @@ import {
   ChevronUp,
   Pause,
   Play,
+  Redo2,
   RotateCcw,
+  Undo2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { SOUND_CATEGORIES } from '../data/sounds';
 import type { MixVolumes, PerformanceMode, SoundCategory, SoundMeta } from '../types/mixer';
+import type { HistoryDirection } from '../utils/mixHistory';
 import { audioEngine } from '../audio';
 
 interface HorizonScopeProps {
@@ -270,7 +273,10 @@ interface MasterBarProps {
   onTogglePlay: () => void;
   onMasterVolumeChange: (volume: number) => void;
   onToggleMute: () => void;
-  onWarmthChange: (warmth: number) => void;
+  onWarmthChange: (warmth: number, gesture?: symbol) => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onHistory: (direction: HistoryDirection) => void;
   onResetMix: () => void;
   onToggleCollapse: () => void;
 }
@@ -295,9 +301,13 @@ export const MasterBar: React.FC<MasterBarProps> = ({
   onMasterVolumeChange,
   onToggleMute,
   onWarmthChange,
+  canUndo,
+  canRedo,
+  onHistory,
   onResetMix,
   onToggleCollapse,
 }) => {
+  const warmthGesture = useRef<symbol>();
   const effectiveMaster = isMuted ? 0 : Math.round(masterVolume);
   const roundedWarmth = Math.round(warmth);
   const toneWord = getToneWord(roundedWarmth);
@@ -425,7 +435,11 @@ export const MasterBar: React.FC<MasterBarProps> = ({
             max={100}
             step={1}
             value={roundedWarmth}
-            onChange={(e) => onWarmthChange(Number(e.target.value))}
+            onPointerDown={() => { warmthGesture.current = Symbol(); }}
+            onPointerUp={() => { warmthGesture.current = undefined; }}
+            onPointerCancel={() => { warmthGesture.current = undefined; }}
+            onBlur={() => { warmthGesture.current = undefined; }}
+            onChange={(e) => onWarmthChange(Number(e.target.value), warmthGesture.current)}
             aria-label="音色暖度"
             className="h-slider"
             style={{ '--slider-pct': `${roundedWarmth}%` } as React.CSSProperties}
@@ -436,36 +450,60 @@ export const MasterBar: React.FC<MasterBarProps> = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          className="console-action-btn"
-          onClick={onResetMix}
-          disabled={activeSoundCount === 0}
-          title="将全部音轨音量归零"
-        >
-          <RotateCcw size={12} strokeWidth={1.5} />
-          <span>归零</span>
-        </button>
+        <div className="console-actions" role="group" aria-label="混音操作">
+          <button
+            type="button"
+            className="console-action-btn history-btn"
+            onClick={() => onHistory('undo')}
+            disabled={!canUndo}
+            aria-label="撤销混音"
+            aria-keyshortcuts="Control+Z Meta+Z"
+            title="撤销混音 (Ctrl+Z)"
+          >
+            <Undo2 size={15} strokeWidth={1.6} />
+          </button>
+          <button
+            type="button"
+            className="console-action-btn history-btn"
+            onClick={() => onHistory('redo')}
+            disabled={!canRedo}
+            aria-label="重做混音"
+            aria-keyshortcuts="Control+Y Control+Shift+Z Meta+Shift+Z"
+            title="重做混音 (Ctrl+Y / Ctrl+Shift+Z)"
+          >
+            <Redo2 size={15} strokeWidth={1.6} />
+          </button>
+          <button
+            type="button"
+            className="console-action-btn"
+            onClick={onResetMix}
+            disabled={activeSoundCount === 0}
+            title="将全部音轨音量归零"
+          >
+            <RotateCcw size={12} strokeWidth={1.5} />
+            <span>归零</span>
+          </button>
 
-        <button
-          type="button"
-          className="console-action-btn is-collapse"
-          onClick={onToggleCollapse}
-          aria-expanded={!isCollapsed}
-          title={isCollapsed ? '展开多轨调音台' : '收起调音台以欣赏画布'}
-        >
-          {isCollapsed ? (
-            <>
-              <ChevronUp size={13} strokeWidth={1.5} />
-              <span>调音台</span>
-            </>
-          ) : (
-            <>
-              <ChevronDown size={13} strokeWidth={1.5} />
-              <span>收起</span>
-            </>
-          )}
-        </button>
+          <button
+            type="button"
+            className="console-action-btn is-collapse"
+            onClick={onToggleCollapse}
+            aria-expanded={!isCollapsed}
+            title={isCollapsed ? '展开多轨调音台' : '收起调音台以欣赏画布'}
+          >
+            {isCollapsed ? (
+              <>
+                <ChevronUp size={13} strokeWidth={1.5} />
+                <span>调音台</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown size={13} strokeWidth={1.5} />
+                <span>收起</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
     </div>
   );

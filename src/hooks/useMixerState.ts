@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from '../audio';
 import { CURATED_PRESETS } from '../data/presets';
-import { createMixVolumes, EMPTY_VOLUMES, SOUND_IDS, SOUND_MAP } from '../data/sounds';
+import { createMixVolumes, SOUND_IDS, SOUND_MAP } from '../data/sounds';
 import type {
   MixVolumes,
   PerformanceMode,
@@ -9,8 +9,10 @@ import type {
   SoundId,
   ThemeMood,
 } from '../types/mixer';
+import { MixHistory, type EditGroup, type HistoryDirection } from '../utils/mixHistory';
 import { generateSurpriseMix, type SurpriseMixResult } from '../utils/randomMix';
 import {
+  type PersistedMixerState,
   exportPresetsJson,
   importPresetsJson,
   loadCustomPresets,
@@ -43,6 +45,12 @@ export interface ImportCustomPresetsResult {
 }
 
 export interface UseMixerStateReturn {
+  canUndo: boolean;
+  canRedo: boolean;
+  surpriseLabel: string | null;
+  moveHistory: (direction: HistoryDirection) => boolean;
+  flushSave: () => void;
+  launchMix: (mix: PersistedMixerState, name: string, muted: boolean) => void;
   volumes: MixVolumes;
   isPlaying: boolean;
   masterVolume: number;
@@ -54,11 +62,11 @@ export interface UseMixerStateReturn {
   customPresets: ScenePreset[];
   activeSoundCount: number;
   togglePlay: () => void;
-  setSoundVolume: (id: SoundId, volume: number) => void;
+  setSoundVolume: (id: SoundId, volume: number, gesture?: symbol) => void;
   toggleSound: (id: SoundId) => void;
   setMasterVolume: (volume: number) => void;
   toggleMute: () => void;
-  setWarmth: (warmth: number) => void;
+  setWarmth: (warmth: number, gesture?: symbol) => void;
   setPerformanceMode: (mode: PerformanceMode) => void;
   applyPreset: (preset: ScenePreset, autoPlay?: boolean) => void;
   applySurpriseMix: () => SurpriseMixResult;
@@ -94,7 +102,7 @@ function buildInitialState() {
   const saved = loadMixerState();
   const performanceMode = sanitizePerformanceMode(saved?.performanceMode);
 
-  if (saved && hasAnyActiveSound(saved.volumes)) {
+  if (saved) {
     return {
       ...saved,
       performanceMode,
@@ -103,7 +111,8 @@ function buildInitialState() {
 
   return {
     volumes: createMixVolumes(defaultPreset.volumes),
-    masterVolume: saved?.masterVolume ?? 80,
+    muted: false,
+    masterVolume: 80,
     warmth: defaultPreset.warmth ?? 65,
     activePresetId: defaultPreset.id,
     activeMood: defaultPreset.mood,
@@ -113,277 +122,183 @@ function buildInitialState() {
 
 export function useMixerState(): UseMixerStateReturn {
   const [initialState] = useState(buildInitialState);
+  const [history] = useState(() => new MixHistory({
+    volumes: initialState.volumes,
+    warmth: initialState.warmth,
+    activePresetId: initialState.activePresetId,
+    activeMood: initialState.activeMood,
+    surpriseLabel: null,
+  }));
+  const [mix, setMix] = useState(history.current);
+  const { volumes, warmth, activePresetId, activeMood, surpriseLabel } = mix;
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [masterVolume, setMasterVolumeState] = useState(initialState.masterVolume);
+  const [isMuted, setIsMuted] = useState(initialState.muted === true);
+  const [performanceMode, setPerformanceModeState] = useState(initialState.performanceMode);
+  const [customPresets, setCustomPresets] = useState(loadCustomPresets);
 
-  const [volumes, setVolumes] = useState<MixVolumes>(initialState.volumes);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [masterVolume, setMasterVolumeState] = useState<number>(initialState.masterVolume);
-  const [isMuted, setIsMuted] = useState<boolean>(false);
-  const [warmth, setWarmthState] = useState<number>(initialState.warmth);
-  const [activePresetId, setActivePresetId] = useState<string | null>(initialState.activePresetId);
-  const [activeMood, setActiveMood] = useState<ThemeMood>(initialState.activeMood);
-  const [performanceMode, setPerformanceModeState] = useState<PerformanceMode>(
-    initialState.performanceMode,
-  );
-  const [customPresets, setCustomPresets] = useState<ScenePreset[]>(() => loadCustomPresets());
-
-  const volumesRef = useRef<MixVolumes>(volumes);
-  const isPlayingRef = useRef<boolean>(isPlaying);
-  const masterVolumeRef = useRef<number>(masterVolume);
-  const isMutedRef = useRef<boolean>(isMuted);
-  const warmthRef = useRef<number>(warmth);
-  const activeMoodRef = useRef<ThemeMood>(activeMood);
-  const customPresetsRef = useRef<ScenePreset[]>(customPresets);
-  const hasInteractedRef = useRef<boolean>(false);
-
-  const lastNonZeroVolumesRef = useRef<Partial<Record<SoundId, number>>>(
-    extractActiveVolumes(initialState.volumes),
-  );
-
-  volumesRef.current = volumes;
-  isPlayingRef.current = isPlaying;
-  masterVolumeRef.current = masterVolume;
-  isMutedRef.current = isMuted;
-  warmthRef.current = warmth;
-  activeMoodRef.current = activeMood;
-  customPresetsRef.current = customPresets;
+  const isPlayingRef = useRef(false);
+  const lastNonZeroVolumesRef = useRef<Partial<MixVolumes>>(extractActiveVolumes(initialState.volumes));
+  const customPresetsRef = useRef(customPresets);
 
   const activeSoundCount = useMemo(
     () => SOUND_IDS.reduce((count, id) => (volumes[id] > 0 ? count + 1 : count), 0),
     [volumes],
   );
 
-  // Keep master scalar parameters synced with the audio engine.
-  useEffect(() => {
-    audioEngine.setMasterVolume(masterVolume);
-  }, [masterVolume]);
+  useEffect(() => { audioEngine.setMasterVolume(masterVolume); }, [masterVolume]);
+  useEffect(() => { audioEngine.setMasterMuted(isMuted); }, [isMuted]);
+  useEffect(() => { audioEngine.setWarmth(warmth); }, [warmth]);
+
+  // Coalesce writes while dragging, but flush the last edit when leaving the page.
+  const pendingSave = useRef<PersistedMixerState | null>(null);
+  const flushSave = useCallback(() => {
+    if (pendingSave.current) {
+      saveMixerState(pendingSave.current);
+      pendingSave.current = null;
+    }
+  }, []);
 
   useEffect(() => {
-    audioEngine.setMasterMuted(isMuted);
-  }, [isMuted]);
+    pendingSave.current = { volumes, masterVolume, muted: isMuted, warmth, activePresetId, activeMood, performanceMode };
+    const id = window.setTimeout(flushSave, 180);
+    return () => window.clearTimeout(id);
+  }, [volumes, masterVolume, isMuted, warmth, activePresetId, activeMood, performanceMode, flushSave]);
 
   useEffect(() => {
-    audioEngine.setWarmth(warmth);
-  }, [warmth]);
+    const onVisibilityChange = () => { if (document.hidden) flushSave(); };
+    window.addEventListener('pagehide', flushSave);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushSave);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      flushSave();
+    };
+  }, [flushSave]);
 
-  // Persist mixer state safely to localStorage.
-  useEffect(() => {
-    saveMixerState({
-      volumes,
-      masterVolume,
-      warmth,
-      activePresetId,
-      activeMood,
-      performanceMode,
-    });
-  }, [volumes, masterVolume, warmth, activePresetId, activeMood, performanceMode]);
-
-  // Persist custom presets safely to localStorage.
   useEffect(() => {
     saveCustomPresets(customPresets);
   }, [customPresets]);
+
+  const syncMix = useCallback((play: boolean) => {
+    const next = history.current;
+    Object.assign(lastNonZeroVolumesRef.current, extractActiveVolumes(next.volumes));
+    setMix(next);
+    isPlayingRef.current = play;
+    setIsPlaying(play);
+    void audioEngine.applyMix(next.volumes, play);
+  }, [history]);
+
+  const applyPreset = useCallback((preset: ScenePreset, autoPlay = true) => {
+    history.edit({
+      volumes: createMixVolumes(preset.volumes),
+      warmth: typeof preset.warmth === 'number' && Number.isFinite(preset.warmth)
+        ? clampPercent(preset.warmth) : history.current.warmth,
+      activeMood: preset.mood,
+      activePresetId: preset.id,
+      surpriseLabel: null,
+    });
+    syncMix(autoPlay || isPlayingRef.current);
+  }, [history, syncMix]);
+
+  const launchMix = useCallback((saved: PersistedMixerState, name: string, muted: boolean) => {
+    const { volumes, warmth, activeMood, activePresetId, masterVolume } = saved;
+    const linked = activePresetId && (CURATED_PRESET_IDS.has(activePresetId) ||
+      customPresetsRef.current.some(p => p.id === activePresetId));
+    history.edit({ volumes, warmth, activeMood, activePresetId: linked ? activePresetId : null,
+      surpriseLabel: linked ? null : name });
+    setMasterVolumeState(masterVolume);
+    setIsMuted(muted);
+    audioEngine.setMasterMuted(muted);
+    audioEngine.setMasterVolume(masterVolume);
+    syncMix(hasAnyActiveSound(volumes));
+  }, [history, syncMix]);
 
   const togglePlay = useCallback(() => {
     if (isPlayingRef.current) {
       isPlayingRef.current = false;
       setIsPlaying(false);
       void audioEngine.setMasterPlaying(false);
-      return;
+    } else if (!hasAnyActiveSound(history.current.volumes)) {
+      applyPreset(CURATED_PRESETS[0]);
+    } else {
+      syncMix(true);
     }
+  }, [applyPreset, history, syncMix]);
 
-    hasInteractedRef.current = true;
-    let nextVolumes = volumesRef.current;
-    let nextWarmth = warmthRef.current;
-
-    // Never allow Play to stay silent when all channels are 0.
-    if (!hasAnyActiveSound(nextVolumes)) {
-      const fallbackPreset = CURATED_PRESETS[0];
-      nextVolumes = createMixVolumes(fallbackPreset.volumes);
-      nextWarmth = fallbackPreset.warmth ?? 65;
-
-      for (const id of SOUND_IDS) {
-        if (nextVolumes[id] > 0) {
-          lastNonZeroVolumesRef.current[id] = nextVolumes[id];
-        }
-      }
-
-      volumesRef.current = nextVolumes;
-      warmthRef.current = nextWarmth;
-      activeMoodRef.current = fallbackPreset.mood;
-
-      setVolumes(nextVolumes);
-      setWarmthState(nextWarmth);
-      setActivePresetId(fallbackPreset.id);
-      setActiveMood(fallbackPreset.mood);
-    }
-
-    isPlayingRef.current = true;
-    setIsPlaying(true);
-
-    audioEngine.setMasterVolume(masterVolumeRef.current);
-    audioEngine.setMasterMuted(isMutedRef.current);
-    audioEngine.setWarmth(nextWarmth);
-    audioEngine.setFadeMultiplier(1);
-    void audioEngine.applyMix(nextVolumes, true);
-  }, []);
-
-  const setSoundVolume = useCallback((id: SoundId, volume: number) => {
+  const updateChannel = useCallback((id: SoundId, volume: number, group?: EditGroup) => {
     const clamped = clampPercent(volume);
-    if (clamped > 0) {
-      lastNonZeroVolumesRef.current[id] = clamped;
-    }
+    const current = history.current;
+    if (current.volumes[id] === clamped) return;
+    if (clamped > 0) lastNonZeroVolumesRef.current[id] = clamped;
+    history.edit({
+      ...current,
+      volumes: { ...current.volumes, [id]: clamped },
+      activePresetId: null,
+      surpriseLabel: null,
+    }, group);
+    setMix(history.current);
+    if (isPlayingRef.current) audioEngine.setSoundVolume(id, clamped);
+  }, [history]);
 
-    const nextVolumes: MixVolumes = {
-      ...volumesRef.current,
-      [id]: clamped,
-    };
-
-    volumesRef.current = nextVolumes;
-    setVolumes(nextVolumes);
-    setActivePresetId(null);
-
-    if (hasInteractedRef.current || isPlayingRef.current) {
-      audioEngine.setSoundVolume(id, clamped);
-    }
-  }, []);
+  const setSoundVolume = useCallback((id: SoundId, volume: number, gesture?: symbol) => {
+    updateChannel(id, volume, gesture ?? id);
+  }, [updateChannel]);
 
   const toggleSound = useCallback((id: SoundId) => {
-    const current = volumesRef.current[id];
-    let nextVol: number;
-
-    if (current > 0) {
-      lastNonZeroVolumesRef.current[id] = current;
-      nextVol = 0;
-    } else {
-      const restored = lastNonZeroVolumesRef.current[id];
-      nextVol = restored && restored > 0 ? restored : SOUND_MAP[id].defaultVolume;
-      lastNonZeroVolumesRef.current[id] = nextVol;
-    }
-
-    const nextVolumes: MixVolumes = {
-      ...volumesRef.current,
-      [id]: nextVol,
-    };
-
-    volumesRef.current = nextVolumes;
-    setVolumes(nextVolumes);
-    setActivePresetId(null);
-
-    if (hasInteractedRef.current || isPlayingRef.current) {
-      audioEngine.setSoundVolume(id, nextVol);
-    }
-  }, []);
+    const restored = lastNonZeroVolumesRef.current[id] ?? SOUND_MAP[id].defaultVolume;
+    updateChannel(id, history.current.volumes[id] > 0 ? 0 : restored);
+  }, [history, updateChannel]);
 
   const setMasterVolume = useCallback((volume: number) => {
     const clamped = clampPercent(volume);
-    masterVolumeRef.current = clamped;
     setMasterVolumeState(clamped);
-    audioEngine.setMasterVolume(clamped);
-
-    if (clamped > 0 && isMutedRef.current) {
-      isMutedRef.current = false;
-      setIsMuted(false);
-      audioEngine.setMasterMuted(false);
-    }
+    if (clamped > 0) setIsMuted(false);
   }, []);
 
-  const toggleMute = useCallback(() => {
-    const next = !isMutedRef.current;
-    isMutedRef.current = next;
-    setIsMuted(next);
-    audioEngine.setMasterMuted(next);
-  }, []);
+  const toggleMute = useCallback(() => setIsMuted(prev => !prev), []);
 
-  const setWarmth = useCallback((value: number) => {
-    const clamped = clampPercent(value);
-    warmthRef.current = clamped;
-    setWarmthState(clamped);
-    audioEngine.setWarmth(clamped);
-  }, []);
+  const setWarmth = useCallback((value: number, gesture?: symbol) => {
+    const next = { ...history.current, warmth: clampPercent(value) };
+    if (history.edit(next, gesture ?? 'warmth')) setMix(history.current);
+  }, [history]);
 
   const setPerformanceMode = useCallback((mode: PerformanceMode) => {
     setPerformanceModeState(sanitizePerformanceMode(mode));
   }, []);
 
-  const applyPreset = useCallback((preset: ScenePreset, autoPlay = true) => {
-    const nextVolumes = createMixVolumes(preset.volumes);
-    for (const id of SOUND_IDS) {
-      if (nextVolumes[id] > 0) {
-        lastNonZeroVolumesRef.current[id] = nextVolumes[id];
-      }
-    }
-
-    let nextWarmth = warmthRef.current;
-    if (typeof preset.warmth === 'number' && Number.isFinite(preset.warmth)) {
-      nextWarmth = clampPercent(preset.warmth);
-      warmthRef.current = nextWarmth;
-      setWarmthState(nextWarmth);
-      audioEngine.setWarmth(nextWarmth);
-    }
-
-    volumesRef.current = nextVolumes;
-    activeMoodRef.current = preset.mood;
-
-    setVolumes(nextVolumes);
-    setActivePresetId(preset.id);
-    setActiveMood(preset.mood);
-
-    const shouldPlay = autoPlay ? true : isPlayingRef.current;
-    if (shouldPlay) {
-      hasInteractedRef.current = true;
-      isPlayingRef.current = true;
-      setIsPlaying(true);
-
-      audioEngine.setMasterVolume(masterVolumeRef.current);
-      audioEngine.setMasterMuted(isMutedRef.current);
-      audioEngine.setWarmth(nextWarmth);
-      audioEngine.setFadeMultiplier(1);
-      void audioEngine.applyMix(nextVolumes, true);
-    } else if (hasInteractedRef.current) {
-      void audioEngine.applyMix(nextVolumes, false);
-    }
-  }, []);
-
   const applySurpriseMix = useCallback((): SurpriseMixResult => {
     const result = generateSurpriseMix();
-    for (const id of SOUND_IDS) {
-      if (result.volumes[id] > 0) {
-        lastNonZeroVolumesRef.current[id] = result.volumes[id];
-      }
-    }
-
-    hasInteractedRef.current = true;
-    volumesRef.current = result.volumes;
-    warmthRef.current = result.warmth;
-    activeMoodRef.current = result.mood;
-    isPlayingRef.current = true;
-
-    setVolumes(result.volumes);
-    setWarmthState(result.warmth);
-    setActivePresetId(null);
-    setActiveMood(result.mood);
-    setIsPlaying(true);
-
-    audioEngine.setMasterVolume(masterVolumeRef.current);
-    audioEngine.setMasterMuted(isMutedRef.current);
-    audioEngine.setWarmth(result.warmth);
-    audioEngine.setFadeMultiplier(1);
-    void audioEngine.applyMix(result.volumes, true);
-
+    history.edit({
+      volumes: result.volumes,
+      warmth: result.warmth,
+      activeMood: result.mood,
+      activePresetId: null,
+      surpriseLabel: result.label,
+    });
+    syncMix(true);
     return result;
-  }, []);
+  }, [history, syncMix]);
 
   const resetMix = useCallback(() => {
-    const empty: MixVolumes = { ...EMPTY_VOLUMES };
-    volumesRef.current = empty;
-    isPlayingRef.current = false;
+    history.edit({
+      ...history.current,
+      volumes: createMixVolumes(),
+      activePresetId: null,
+      surpriseLabel: null,
+    });
+    syncMix(false);
+  }, [history, syncMix]);
 
-    setVolumes(empty);
-    setActivePresetId(null);
-    setIsPlaying(false);
+  const moveHistory = useCallback((direction: HistoryDirection) => {
+    if (!history.move(direction)) return false;
+    syncMix(isPlayingRef.current && hasAnyActiveSound(history.current.volumes));
+    return true;
+  }, [history, syncMix]);
 
-    if (hasInteractedRef.current) {
-      void audioEngine.applyMix(empty, false);
-    }
+  const replacePresets = useCallback((next: ScenePreset[]) => {
+    customPresetsRef.current = next;
+    setCustomPresets(next);
   }, []);
 
   const saveCustomPreset: SaveCustomPresetFn = useCallback(
@@ -406,7 +321,7 @@ export function useMixerState(): UseMixerStateReturn {
       const trimmedName = input.name.trim() || '我的专属混音';
       const trimmedEmoji = input.emoji?.trim() || '·';
       const trimmedDescription = input.description?.trim() ?? '';
-      const mood: ThemeMood = input.mood ?? activeMoodRef.current;
+      const mood: ThemeMood = input.mood ?? history.current.activeMood;
 
       const newPreset: ScenePreset = {
         id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -414,36 +329,25 @@ export function useMixerState(): UseMixerStateReturn {
         description: trimmedDescription.slice(0, 120),
         emoji: Array.from(trimmedEmoji).slice(0, 4).join(''),
         mood,
-        volumes: extractActiveVolumes(volumesRef.current),
-        warmth: warmthRef.current,
+        volumes: extractActiveVolumes(history.current.volumes),
+        warmth: history.current.warmth,
         isCustom: true,
         createdAt: Date.now(),
       };
 
-      setCustomPresets((prev) => {
-        const next = [newPreset, ...prev];
-        customPresetsRef.current = next;
-        return next;
-      });
-      setActivePresetId(newPreset.id);
-      if (input.mood) {
-        activeMoodRef.current = mood;
-        setActiveMood(mood);
-      }
-
+      replacePresets([newPreset, ...customPresetsRef.current]);
+      history.markSaved(newPreset.id, mood);
+      setMix(history.current);
       return newPreset;
     },
-    [],
+    [history, replacePresets],
   );
 
   const deleteCustomPreset = useCallback((id: string) => {
-    setCustomPresets((prev) => {
-      const next = prev.filter((preset) => preset.id !== id);
-      customPresetsRef.current = next;
-      return next;
-    });
-    setActivePresetId((prevId) => (prevId === id ? null : prevId));
-  }, []);
+    replacePresets(customPresetsRef.current.filter(preset => preset.id !== id));
+    history.detachPresets(new Set([id]));
+    setMix(history.current);
+  }, [history, replacePresets]);
 
   const exportCustomPresets = useCallback((): string => {
     return exportPresetsJson(customPresetsRef.current);
@@ -472,13 +376,11 @@ export function useMixerState(): UseMixerStateReturn {
       };
     });
 
-    setCustomPresets((prev) => {
-      const incomingIds = new Set(normalized.map((p) => p.id));
-      const keptExisting = prev.filter((p) => !incomingIds.has(p.id));
-      const merged = [...normalized, ...keptExisting];
-      customPresetsRef.current = merged;
-      return merged;
-    });
+    const incomingIds = new Set(normalized.map(p => p.id));
+    const keptExisting = customPresetsRef.current.filter(p => !incomingIds.has(p.id));
+    replacePresets([...normalized, ...keptExisting]);
+    history.detachPresets(incomingIds);
+    setMix(history.current);
 
     return {
       count: normalized.length,
@@ -486,7 +388,7 @@ export function useMixerState(): UseMixerStateReturn {
       importedCount: normalized.length,
       presets: normalized,
     };
-  }, []);
+  }, [history, replacePresets]);
 
   const setFadeMultiplier = useCallback((multiplier: number) => {
     const clamped = Number.isFinite(multiplier) ? Math.max(0, Math.min(1, multiplier)) : 1;
@@ -494,6 +396,12 @@ export function useMixerState(): UseMixerStateReturn {
   }, []);
 
   return {
+    flushSave,
+    launchMix,
+    canUndo: history.canUndo,
+    canRedo: history.canRedo,
+    moveHistory,
+    surpriseLabel,
     volumes,
     isPlaying,
     masterVolume,

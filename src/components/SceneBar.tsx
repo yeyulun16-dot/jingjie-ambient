@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
+  ChartNoAxesCombined,
+  PictureInPicture2,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -31,6 +33,7 @@ interface SceneBarProps {
   onOpenPresetModal: () => void;
   onToggleTimerPanel: () => void;
   onEnterZen: () => void;
+  onStats: () => void;
   onSetPerformanceMode: (mode: PerformanceMode) => void;
 }
 
@@ -70,6 +73,7 @@ export const SceneBar: React.FC<SceneBarProps> = ({
   onOpenPresetModal,
   onToggleTimerPanel,
   onEnterZen,
+  onStats,
   onSetPerformanceMode,
 }) => {
   const [openPopover, setOpenPopover] = useState<'none' | 'settings' | 'shortcuts'>('none');
@@ -101,12 +105,15 @@ export const SceneBar: React.FC<SceneBarProps> = ({
     };
   }, [updateScrollEdges, curatedPresets.length, customPresets.length]);
 
-  // Keep active scene scrolled into view softly
+  // Scroll only the ribbon. Undoing an edit must not pull a long mobile rack back to the top.
   useEffect(() => {
-    if (!activePresetId || !navRef.current) return;
-    const activeEl = navRef.current.querySelector<HTMLElement>(`[data-scene-id="${activePresetId}"]`);
-    if (activeEl) {
-      activeEl.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+    const nav = navRef.current;
+    const activeEl = nav?.querySelector<HTMLElement>('.scene-link.is-active');
+    if (!nav || !activeEl) return;
+    const ribbon = nav.getBoundingClientRect();
+    const item = activeEl.getBoundingClientRect();
+    if (item.left < ribbon.left + 32 || item.right > ribbon.right - 32) {
+      nav.scrollBy({ left: item.left - ribbon.left - (ribbon.width - item.width) / 2, behavior: 'smooth' });
     }
   }, [activePresetId]);
 
@@ -343,6 +350,17 @@ export const SceneBar: React.FC<SceneBarProps> = ({
         <button
           type="button"
           className="ghost-util-btn"
+          onClick={onStats}
+          aria-label="专注数据中心"
+          title="专注数据中心"
+        >
+          <ChartNoAxesCombined size={14} strokeWidth={1.6} />
+          <span className="util-label-hide-xs">统计</span>
+        </button>
+
+        <button
+          type="button"
+          className="ghost-util-btn"
           onClick={onEnterZen}
           title="进入纯享无干扰模式 (快捷键 F)"
         >
@@ -405,6 +423,14 @@ export const SceneBar: React.FC<SceneBarProps> = ({
                   <kbd className="kbd-cap">M</kbd>
                 </li>
                 <li className="shortcuts-row">
+                  <span>撤销混音</span>
+                  <kbd className="kbd-cap">Ctrl + Z</kbd>
+                </li>
+                <li className="shortcuts-row">
+                  <span>重做混音</span>
+                  <kbd className="kbd-cap">Ctrl + Y</kbd>
+                </li>
+                <li className="shortcuts-row">
                   <span>随机灵感混音</span>
                   <kbd className="kbd-cap">R</kbd>
                 </li>
@@ -452,6 +478,15 @@ export const SceneBar: React.FC<SceneBarProps> = ({
           <>
             <span className="win-controls-divider" aria-hidden="true" />
             <div className="win-controls" role="group" aria-label="窗口控制">
+              <button
+                type="button"
+                className="win-ctrl-btn"
+                onClick={() => desktop.setMini(true)}
+                aria-label="迷你悬浮窗"
+                title="迷你悬浮窗"
+              >
+                <PictureInPicture2 size={15} strokeWidth={1.6} />
+              </button>
               <button
                 type="button"
                 className="win-ctrl-btn"

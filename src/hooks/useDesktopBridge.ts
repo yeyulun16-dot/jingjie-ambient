@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { defaultMini, loadValue, MINI_KEY, validMini, type MiniPreferences } from '../utils/workspace';
 import {
   isDesktopHost,
   postToDesktopHost,
@@ -16,7 +17,13 @@ export interface DesktopBridgeHandlers {
 }
 
 export interface DesktopBridgeApi {
+  miniOptions: MiniPreferences;
+  setMiniOption: (key: 'snap' | 'fade' | 'pinned', value: boolean) => void;
   isDesktop: boolean;
+  isMini: boolean;
+  pinned: boolean;
+  setMini: (enabled: boolean) => void;
+  setPinned: (enabled: boolean) => void;
   isMaximized: boolean;
   isHidden: boolean;
   autoStart: boolean;
@@ -39,6 +46,15 @@ function readDocumentHidden(): boolean {
 export function useDesktopBridge(handlers: DesktopBridgeHandlers): DesktopBridgeApi {
   const isDesktop = useMemo(() => isDesktopHost(), []);
 
+  const [mini, setMiniState] = useState({ enabled: false, pinned: true });
+  const [miniOptions, setOptions] = useState(() => loadValue(MINI_KEY, validMini, defaultMini));
+  const setMiniOption = (key: 'snap' | 'fade' | 'pinned', value: boolean) =>
+    setOptions(prev => ({ ...prev, [key]: value }));
+  useEffect(() => {
+    try { localStorage.setItem(MINI_KEY, JSON.stringify(miniOptions)); } catch { /* Session only. */ }
+    const { position, snap, pinned, fade } = miniOptions;
+    postToDesktopHost({ type: 'win:miniOptions', snap, pinned, fade, ...position });
+  }, [miniOptions]);
   const [isMaximized, setIsMaximized] = useState<boolean>(false);
   const [hostHidden, setHostHidden] = useState<boolean>(false);
   const [docHidden, setDocHidden] = useState<boolean>(readDocumentHidden);
@@ -79,6 +95,14 @@ export function useDesktopBridge(handlers: DesktopBridgeHandlers): DesktopBridge
           if (lastSyncRef.current) {
             postToDesktopHost({ type: 'app:stateSync', ...lastSyncRef.current });
           }
+          break;
+
+        case 'host:position':
+          setOptions(prev => ({ ...prev, position: { x: message.x, y: message.y } }));
+          break;
+
+        case 'host:mini':
+          setMiniState(message);
           break;
 
         case 'host:windowState':
@@ -169,6 +193,12 @@ export function useDesktopBridge(handlers: DesktopBridgeHandlers): DesktopBridge
 
   return {
     isDesktop,
+    isMini: mini.enabled,
+    miniOptions,
+    setMiniOption,
+    pinned: miniOptions.pinned,
+    setMini: enabled => postToDesktopHost({ type: 'win:mini', enabled }),
+    setPinned: enabled => setMiniOption('pinned', enabled),
     isMaximized,
     isHidden,
     autoStart,

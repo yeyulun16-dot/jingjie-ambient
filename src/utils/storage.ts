@@ -1,4 +1,4 @@
-import { EMPTY_VOLUMES, SOUND_IDS } from '../data/sounds';
+import { EMPTY_VOLUMES, SOUND_IDS } from '../data/sounds.ts';
 import type {
   MixVolumes,
   PerformanceMode,
@@ -7,8 +7,8 @@ import type {
   ThemeMood,
 } from '../types/mixer';
 
-const MIXER_STATE_KEY = 'jingjie_mixer_state_v1';
-const CUSTOM_PRESETS_KEY = 'jingjie_custom_presets_v1';
+export const MIXER_STATE_KEY = 'jingjie_mixer_state_v1';
+export const CUSTOM_PRESETS_KEY = 'jingjie_custom_presets_v1';
 
 const DEFAULT_PERFORMANCE_MODE: PerformanceMode = 'eco';
 
@@ -33,6 +33,7 @@ const VALID_SOUND_IDS: ReadonlySet<string> = new Set<string>(SOUND_IDS);
 
 export interface PersistedMixerState {
   volumes: MixVolumes;
+  muted?: boolean;
   masterVolume: number;
   warmth: number;
   activePresetId: string | null;
@@ -49,7 +50,7 @@ interface ExportPayload {
   presets: ScenePreset[];
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -58,7 +59,7 @@ function clampPercent(value: unknown, fallback: number): number {
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 
-function isValidThemeMood(value: unknown): value is ThemeMood {
+export function isValidThemeMood(value: unknown): value is ThemeMood {
   return typeof value === 'string' && VALID_MOODS.has(value as ThemeMood);
 }
 
@@ -99,7 +100,7 @@ function sanitizePartialVolumes(input: unknown): Partial<MixVolumes> {
   return result;
 }
 
-function sanitizeScenePreset(input: unknown, index: number): ScenePreset | null {
+export function sanitizeScenePreset(input: unknown, index: number): ScenePreset | null {
   if (!isRecord(input)) return null;
 
   const rawName = typeof input.name === 'string' ? input.name.trim() : '';
@@ -178,6 +179,7 @@ export function loadMixerState(): PersistedMixerState | null {
 
     return {
       volumes,
+      muted: parsed.muted === true,
       masterVolume,
       warmth,
       activePresetId,
@@ -196,6 +198,7 @@ export function saveMixerState(state: PersistedMixerState): void {
   try {
     const payload: PersistedMixerState = {
       volumes: sanitizeFullVolumes(state.volumes),
+      muted: state.muted === true,
       masterVolume: clampPercent(state.masterVolume, 80),
       warmth: clampPercent(state.warmth, 65),
       activePresetId: state.activePresetId,

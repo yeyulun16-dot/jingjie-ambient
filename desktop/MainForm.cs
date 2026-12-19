@@ -19,6 +19,18 @@ internal sealed class MainForm : Form
     private readonly WebView2 _webView;
     private readonly TrayManager _tray;
 
+    private bool _mini;
+    private bool _restoreMaximized;
+    private Rectangle _normalBounds;
+    private Point? _miniLocation;
+    private bool _miniPinned = true;
+    private bool _miniSnap = true;
+    private bool _miniFade = true;
+    private bool _locked;
+    private bool _suspended;
+    private bool _registeredSession;
+    private long _lastInteraction;
+    private readonly System.Windows.Forms.Timer _fadeTimer = new() { Interval = 150 };
     private bool _allowFirstShow;
     private bool _webViewInitStarted;
     private bool _webViewReady;
@@ -55,6 +67,7 @@ internal sealed class MainForm : Form
             BackColor = ObsidianBg
         };
         Controls.Add(_webView);
+        _fadeTimer.Tick += (_, _) => UpdateMiniOpacity();
 
         _tray = new TrayManager(_appIcon, AutoStartManager.IsEnabled());
         _tray.ShowOrHideRequested += ToggleWindowVisibilityFromTray;
@@ -113,6 +126,7 @@ internal sealed class MainForm : Form
 
         NativeMethods.ApplyWin11DarkChrome(Handle, WindowState != FormWindowState.Maximized);
         RegisterGlobalHotkeys();
+        _registeredSession = NativeMethods.WTSRegisterSessionNotification(Handle, 0);
 
         if (!_webViewInitStarted)
         {
@@ -123,6 +137,7 @@ internal sealed class MainForm : Form
 
     protected override void OnHandleDestroyed(EventArgs e)
     {
+        if (_registeredSession) NativeMethods.WTSUnRegisterSessionNotification(Handle);
         UnregisterGlobalHotkeys();
         base.OnHandleDestroyed(e);
     }
@@ -175,7 +190,7 @@ internal sealed class MainForm : Form
             return;
         }
 
-        WindowStateStore.SaveBounds(this, _dataDir);
+        if (!_mini) WindowStateStore.SaveBounds(this, _dataDir);
         base.OnFormClosing(e);
     }
 
@@ -183,6 +198,7 @@ internal sealed class MainForm : Form
     {
         if (disposing)
         {
+            _fadeTimer.Dispose();
             UnregisterGlobalHotkeys();
             _tray.Dispose();
             _webView.Dispose();
@@ -195,13 +211,35 @@ internal sealed class MainForm : Form
     {
         switch (m.Msg)
         {
+            case NativeMethods.WM_WTSSESSION_CHANGE:
+                // WTS_SESSION_LOCK / WTS_SESSION_UNLOCK for this session only.
+                if (m.WParam.ToInt32() is 7 or 8)
+                {
+                    _locked = m.WParam.ToInt32() == 7;
+                    ReportPresence();
+                }
+                break;
+            case NativeMethods.WM_POWERBROADCAST:
+                // Suspend, resume critical, resume from suspend, automatic resume.
+                if (m.WParam.ToInt32() is 4 or 6 or 7 or 18)
+                {
+                    _suspended = m.WParam.ToInt32() == 4;
+                    ReportPresence();
+                }
+                break;
+            case NativeMethods.WM_EXITSIZEMOVE when _mini:
+                FinishMiniMove();
+                break;
             case NativeMethods.WM_NCCALCSIZE when m.WParam != IntPtr.Zero:
                 HandleNcCalcSize(ref m);
                 return;
 
+            case 0x0112 when _mini && (m.WParam.ToInt64() & 0xfff0) == 0xf030: // SC_MAXIMIZE
+                return;
+
             case NativeMethods.WM_NCHITTEST:
                 base.WndProc(ref m);
-                if (m.Result == (IntPtr)NativeMethods.HTCLIENT && WindowState == FormWindowState.Normal)
+                if (!_mini && m.Result == (IntPtr)NativeMethods.HTCLIENT && WindowState == FormWindowState.Normal)
                 {
                     int hit = HitTestResizeBorder(m.LParam);
                     if (hit != NativeMethods.HTCLIENT)
@@ -420,7 +458,22 @@ internal sealed class MainForm : Form
                     Hotkey: BridgeProtocol.PlayPauseHotkeyLabel,
                     AppVersion: BridgeProtocol.AppVersion
                 ));
+                ReportMiniState();
+                ReportPresence();
                 SyncVisibilityState(forceSend: true);
+                break;
+
+            case "win:mini":
+                if (msg.Enabled.HasValue) SetMiniMode(msg.Enabled.Value);
+                break;
+
+            case "win:miniOptions":
+                _miniSnap = msg.Snap ?? _miniSnap;
+                _miniFade = msg.Fade ?? _miniFade;
+                _miniPinned = msg.Pinned ?? _miniPinned;
+                if (!_mini) _miniLocation = msg.X is int x && msg.Y is int y ? new Point(x, y) : null;
+                if (_mini) TopMost = _miniPinned;
+                ResetMiniOpacity();
                 break;
 
             case "win:minimize":
@@ -462,8 +515,95 @@ internal sealed class MainForm : Form
         }
     }
 
+    private void ReportPresence() => SendHostMessage(new {
+        type = "host:presence", away = _locked || _suspended, at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+    });
+
+    private void FinishMiniMove()
+    {
+        if (WindowState != FormWindowState.Normal) return;
+        var area = Screen.FromRectangle(Bounds).WorkingArea;
+        var point = KeepOnScreen(Location, Size, area);
+        if (_miniSnap)
+        {
+            int distance = (int)Math.Round(20 * WindowStateStore.GetDpiScale(this));
+            if (point.X - area.Left <= distance) point.X = area.Left;
+            else if (area.Right - Width - point.X <= distance) point.X = area.Right - Width;
+            if (point.Y - area.Top <= distance) point.Y = area.Top;
+            else if (area.Bottom - Height - point.Y <= distance) point.Y = area.Bottom - Height;
+        }
+        Location = point;
+        _miniLocation = point;
+        SendHostMessage(new { type = "host:position", x = point.X, y = point.Y });
+        ResetMiniOpacity();
+    }
+
+    private void ResetMiniOpacity()
+    {
+        _lastInteraction = Environment.TickCount64;
+        _fadeTimer.Enabled = _mini && _miniFade && !_isBackgroundHidden;
+        if (_mini) Opacity = .96;
+    }
+
+    private void UpdateMiniOpacity()
+    {
+        if (!_mini) return;
+        var nearby = Rectangle.Inflate(Bounds, 14, 14);
+        long now = Environment.TickCount64;
+        if (nearby.Contains(Cursor.Position)) _lastInteraction = now;
+        double target = now - _lastInteraction < 3000 ? .96 : .56;
+        if (Math.Abs(Opacity - target) > .005)
+            Opacity = Math.Max(target, Opacity - .10);
+    }
+
+    private void ReportMiniState() =>
+        SendHostMessage(new HostMiniMessage("host:mini", _mini, _miniPinned));
+
+    private void SetMiniMode(bool enabled)
+    {
+        if (enabled == _mini) return;
+        if (enabled)
+        {
+            WindowStateStore.SaveBounds(this, _dataDir);
+            _restoreMaximized = WindowState == FormWindowState.Maximized;
+            _normalBounds = _restoreMaximized ? RestoreBounds : Bounds;
+            var area = Screen.FromControl(this).WorkingArea;
+            double scale = WindowStateStore.GetDpiScale(this);
+            _mini = true;
+            WindowState = FormWindowState.Normal;
+            MinimumSize = Size.Empty;
+            var size = new Size((int)Math.Round(372 * scale), (int)Math.Round(148 * scale));
+            var position = _miniLocation ?? new Point(area.Right - size.Width - 24, area.Bottom - size.Height - 24);
+            area = Screen.FromRectangle(new Rectangle(position, size)).WorkingArea;
+            Bounds = new Rectangle(KeepOnScreen(position, size, area), size);
+            MaximumSize = MinimumSize = size;
+            TopMost = _miniPinned;
+            ResetMiniOpacity();
+        }
+        else
+        {
+            _miniLocation = Location;
+            _mini = false;
+            _fadeTimer.Stop();
+            TopMost = false;
+            Opacity = 1;
+            MaximumSize = Size.Empty;
+            MinimumSize = WindowStateStore.GetScaledMinimumSize(this);
+            var work = Screen.FromRectangle(_normalBounds).WorkingArea;
+            _normalBounds.Location = KeepOnScreen(_normalBounds.Location, _normalBounds.Size, work);
+            Bounds = _normalBounds;
+            if (_restoreMaximized) WindowState = FormWindowState.Maximized;
+        }
+        ReportMiniState();
+    }
+
+    private static Point KeepOnScreen(Point point, Size size, Rectangle area) => new(
+        Math.Clamp(point.X, area.Left, Math.Max(area.Left, area.Right - size.Width)),
+        Math.Clamp(point.Y, area.Top, Math.Max(area.Top, area.Bottom - size.Height)));
+
     private void ToggleMaximize()
     {
+        if (_mini) return;
         WindowState = WindowState == FormWindowState.Maximized
             ? FormWindowState.Normal
             : FormWindowState.Maximized;
@@ -505,7 +645,7 @@ internal sealed class MainForm : Form
 
     public void HideToTray()
     {
-        WindowStateStore.SaveBounds(this, _dataDir);
+        if (!_mini) WindowStateStore.SaveBounds(this, _dataDir);
         ShowInTaskbar = false;
         Hide();
         _tray.UpdateWindowVisibility(false);
@@ -551,7 +691,7 @@ internal sealed class MainForm : Form
     {
         if (_isQuitting) return;
         _isQuitting = true;
-        WindowStateStore.SaveBounds(this, _dataDir);
+        if (!_mini) WindowStateStore.SaveBounds(this, _dataDir);
         UnregisterGlobalHotkeys();
         _tray.Dispose();
         Close();
@@ -574,6 +714,7 @@ internal sealed class MainForm : Form
     private void SetBackgroundHidden(bool hidden)
     {
         _isBackgroundHidden = hidden;
+        if (_mini) ResetMiniOpacity();
 
         if (_webViewReady && _webView.CoreWebView2 != null)
         {

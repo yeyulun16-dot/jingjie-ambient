@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Bell,
+  ChartNoAxesCombined,
   Pause,
   Play,
   RotateCcw,
@@ -10,8 +11,15 @@ import {
 import type { TimerMode, TimerState } from '../types/mixer';
 
 interface TimerPanelProps {
+  plans: React.ReactNode;
+  desktop: boolean;
+  smartPause: boolean;
+  onToggleSmartPause: () => void;
   isOpen: boolean;
   timer: TimerState;
+  task: string;
+  onTask: (task: string) => void;
+  onStats: () => void;
   onClose: () => void;
   onSetMode: (mode: TimerMode) => void;
   onSetSleepMinutes: (minutes: number) => void;
@@ -48,7 +56,7 @@ const BEZEL_TICKS = Array.from({ length: 60 }, (_, idx) => {
   };
 });
 
-function formatTimerClock(seconds: number): string {
+export function formatTimerClock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   const hrs = Math.floor(s / 3600);
   const mins = Math.floor((s % 3600) / 60);
@@ -60,8 +68,12 @@ function formatTimerClock(seconds: number): string {
 }
 
 export const TimerPanel: React.FC<TimerPanelProps> = ({
+  plans, desktop, smartPause, onToggleSmartPause,
   isOpen,
   timer,
+  task,
+  onTask,
+  onStats,
   onClose,
   onSetMode,
   onSetSleepMinutes,
@@ -72,6 +84,8 @@ export const TimerPanel: React.FC<TimerPanelProps> = ({
   onReset,
   onSkipPhase,
 }) => {
+  const [showPlans, setShowPlans] = useState(false);
+  useEffect(() => { if (!isOpen) setShowPlans(false); }, [isOpen]);
   const [customSleepInput, setCustomSleepInput] = useState(String(timer.sleepPresetMinutes));
   const [focusInput, setFocusInput] = useState(String(timer.focusMinutes));
   const [breakInput, setBreakInput] = useState(String(timer.breakMinutes));
@@ -149,6 +163,7 @@ export const TimerPanel: React.FC<TimerPanelProps> = ({
       <aside className="timer-drawer" role="dialog" aria-modal="true" aria-label="助眠定时与专注番茄钟">
         <div className="panel-header">
           <h2 className="panel-title">定时与节奏</h2>
+          <button type="button" className="focus-timer-link" onClick={onStats}><ChartNoAxesCombined size={14}/>专注统计</button>
           <button type="button" className="close-icon-btn" onClick={onClose} aria-label="关闭定时面板">
             <X size={16} strokeWidth={1.5} />
           </button>
@@ -156,26 +171,35 @@ export const TimerPanel: React.FC<TimerPanelProps> = ({
 
         <div className="panel-body">
           {/* Hairline Editorial Mode Tabs */}
-          <div className="editorial-tabs" role="tablist" aria-label="定时模式">
+          <div className="editorial-tabs workspace-tabs" role="tablist" aria-label="定时模式">
             <button
               type="button"
               role="tab"
-              aria-selected={timer.mode === 'sleep'}
-              className={`editorial-tab-btn${timer.mode === 'sleep' ? ' is-active' : ''}`}
-              onClick={() => onSetMode('sleep')}
+              aria-selected={!showPlans && timer.mode === 'sleep'}
+              className="editorial-tab-btn"
+              onClick={() => { setShowPlans(false); onSetMode('sleep'); }}
             >
               <span>助眠定时</span>
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={timer.mode === 'pomodoro'}
-              className={`editorial-tab-btn${timer.mode === 'pomodoro' ? ' is-active' : ''}`}
-              onClick={() => onSetMode('pomodoro')}
+              aria-selected={!showPlans && timer.mode === 'pomodoro'}
+              className="editorial-tab-btn"
+              onClick={() => { setShowPlans(false); onSetMode('pomodoro'); }}
             >
               <span>专注番茄钟</span>
             </button>
+            <button role="tab" aria-selected={showPlans} className="editorial-tab-btn"
+              onClick={() => setShowPlans(true)}>一键方案</button>
           </div>
+
+          {showPlans ? plans : <>
+          {timer.mode === 'pomodoro' && (
+            <input className="glass-input focus-task" aria-label="专注任务" value={task} maxLength={60}
+              placeholder="本次专注任务（选填）" onChange={e => onTask(e.target.value)}
+              readOnly={timer.isRunning && timer.pomodoroPhase === 'focus'} />
+          )}
 
           {/* Swiss 60-Tick Chronograph Bezel & Progress Ring */}
           <div className="timer-ring-section">
@@ -268,7 +292,7 @@ export const TimerPanel: React.FC<TimerPanelProps> = ({
               ) : (
                 <>
                   <Play size={14} fill="currentColor" strokeWidth={1.6} />
-                  <span>{timer.mode === 'sleep' ? '开始助眠定时' : '开始专注计时'}</span>
+                  <span>{timer.remainingSeconds > 0 && timer.remainingSeconds < timer.totalSeconds ? '继续计时' : timer.mode === 'sleep' ? '开始助眠定时' : timer.pomodoroPhase === 'focus' ? '开始专注计时' : '开始休息'}</span>
                 </>
               )}
             </button>
@@ -424,6 +448,15 @@ export const TimerPanel: React.FC<TimerPanelProps> = ({
                 </button>
               </div>
 
+              {desktop && <div className="setting-row">
+                <div className="settings-row-text">
+                  <span className="settings-label">智能暂停</span>
+                  <span className="settings-sub">{timer.isRunning ? '暂停计时后可更改' : '锁屏或休眠时暂停番茄钟，返回后继续'}</span>
+                </div>
+                <button type="button" aria-label="智能暂停" role="switch" disabled={timer.isRunning}
+                  aria-checked={smartPause} className={'arch-toggle-btn' + (smartPause ? ' is-on' : '')}
+                  onClick={onToggleSmartPause}><span className="arch-check-dot" />{smartPause ? '已开启' : '已关闭'}</button>
+              </div>}
               <div className="setting-row">
                 <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                   本次已完成专注
@@ -443,6 +476,7 @@ export const TimerPanel: React.FC<TimerPanelProps> = ({
               </div>
             </>
           )}
+          </>}
         </div>
       </aside>
     </div>

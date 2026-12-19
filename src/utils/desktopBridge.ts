@@ -6,7 +6,9 @@ export interface DesktopStateSyncPayload {
 }
 
 export type WebToHostMessage =
+  | { type: 'win:miniOptions'; pinned: boolean; snap: boolean; fade: boolean; x?: number; y?: number }
   | { type: 'app:ready' }
+  | { type: 'win:mini'; enabled: boolean }
   | { type: 'win:minimize' }
   | { type: 'win:toggleMaximize' }
   | { type: 'win:close' }
@@ -18,6 +20,9 @@ export type WebToHostMessage =
 export type HostCommandName = 'togglePlay' | 'toggleMute' | 'selectPreset';
 
 export type HostToWebMessage =
+  | { type: 'host:presence'; away: boolean; at: number }
+  | { type: 'host:position'; x: number; y: number }
+  | { type: 'host:mini'; enabled: boolean; pinned: boolean }
   | {
       type: 'host:init';
       isDesktop: true;
@@ -118,6 +123,13 @@ export function parseHostMessage(raw: unknown): HostToWebMessage | null {
   }
 
   switch (payload.type) {
+    case 'host:presence':
+      if (typeof payload.away !== 'boolean' || typeof payload.at !== 'number' || !Number.isSafeInteger(payload.at) || payload.at <= 0) return null;
+      return { type: 'host:presence', away: payload.away, at: payload.at };
+    case 'host:position':
+      if (typeof payload.x !== 'number' || typeof payload.y !== 'number' ||
+          !Number.isInteger(payload.x) || !Number.isInteger(payload.y)) return null;
+      return { type: 'host:position', x: payload.x, y: payload.y };
     case 'host:init':
       return {
         type: 'host:init',
@@ -130,6 +142,10 @@ export function parseHostMessage(raw: unknown): HostToWebMessage | null {
             : 'Ctrl+Alt+Space',
         appVersion: typeof payload.appVersion === 'string' ? payload.appVersion : '1.0.0',
       };
+
+    case 'host:mini':
+      if (typeof payload.enabled !== 'boolean' || typeof payload.pinned !== 'boolean') return null;
+      return { type: 'host:mini', enabled: payload.enabled, pinned: payload.pinned };
 
     case 'host:windowState':
       if (typeof payload.isMaximized !== 'boolean') return null;

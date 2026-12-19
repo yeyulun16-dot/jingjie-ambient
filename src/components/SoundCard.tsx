@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef } from 'react';
-import type { SoundMeta } from '../types/mixer';
+import type { SoundId, SoundMeta } from '../types/mixer';
 import { SoundIcon } from './IconMap';
 
 interface SoundCardProps {
@@ -8,8 +8,8 @@ interface SoundCardProps {
   volume: number;
   isPlaying: boolean;
   isHighlighted?: boolean;
-  onToggle: () => void;
-  onVolumeChange: (volume: number) => void;
+  onToggle: (id: SoundId) => void;
+  onVolumeChange: (id: SoundId, volume: number, gesture?: symbol) => void;
   onHoverChannel?: (info: { sound: SoundMeta; channelIndex: number } | null) => void;
 }
 
@@ -26,7 +26,7 @@ const SCALE_TICKS: { pct: number; major: boolean }[] = [
   { pct: 0, major: true },
 ];
 
-export const SoundCard: React.FC<SoundCardProps> = ({
+export const SoundCard = React.memo(function SoundCard({
   sound,
   channelIndex,
   volume,
@@ -35,17 +35,16 @@ export const SoundCard: React.FC<SoundCardProps> = ({
   onToggle,
   onVolumeChange,
   onHoverChannel,
-}) => {
+}: SoundCardProps) {
   const faderRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef<boolean>(false);
-  const lastDownAtRef = useRef<number>(0);
+  const gestureRef = useRef<symbol>();
+  const lastDownAtRef = useRef(-Infinity);
   const preClickVolRef = useRef<number>(Math.max(0, Math.min(100, Math.round(volume))));
 
   const clampedVol = Math.max(0, Math.min(100, Math.round(volume)));
   const volRef = useRef<number>(clampedVol);
   volRef.current = clampedVol;
-  const onVolumeChangeRef = useRef(onVolumeChange);
-  onVolumeChangeRef.current = onVolumeChange;
 
   const isActive = clampedVol > 0;
   const isAudible = isActive && isPlaying;
@@ -55,14 +54,14 @@ export const SoundCard: React.FC<SoundCardProps> = ({
     const el = faderRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (e.shiftKey) return; // Allow Shift+Wheel to scroll the 24-channel deck horizontally
+      if (e.shiftKey || !e.deltaY) return; // Allow Shift+Wheel to scroll the 24-channel deck horizontally
       e.preventDefault();
       const delta = e.deltaY < 0 ? 3 : -3;
-      onVolumeChangeRef.current(Math.max(0, Math.min(100, volRef.current + delta)));
+      onVolumeChange(sound.id, Math.max(0, Math.min(100, volRef.current + delta)));
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, []);
+  }, [onVolumeChange, sound.id]);
 
   const updateFromClientY = useCallback(
     (clientY: number) => {
@@ -74,9 +73,9 @@ export const SoundCard: React.FC<SoundCardProps> = ({
       const trackHeight = Math.max(1, rect.height - pad * 2);
       const ratio = 1 - (clientY - trackTop) / trackHeight;
       const next = Math.max(0, Math.min(100, Math.round(ratio * 100)));
-      onVolumeChange(next);
+      onVolumeChange(sound.id, next, gestureRef.current);
     },
-    [onVolumeChange]
+    [onVolumeChange, sound.id]
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -84,6 +83,7 @@ export const SoundCard: React.FC<SoundCardProps> = ({
     e.preventDefault();
     const now = performance.now();
     if (now - lastDownAtRef.current > 450) {
+      gestureRef.current = Symbol();
       preClickVolRef.current = volRef.current;
     }
     lastDownAtRef.current = now;
@@ -95,6 +95,7 @@ export const SoundCard: React.FC<SoundCardProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current) return;
+    lastDownAtRef.current = -Infinity;
     updateFromClientY(e.clientY);
   };
 
@@ -117,15 +118,15 @@ export const SoundCard: React.FC<SoundCardProps> = ({
 
     if (next !== null) {
       e.preventDefault();
-      onVolumeChange(next);
+      onVolumeChange(sound.id, next);
     }
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
     const targetVol = preClickVolRef.current > 0 ? 0 : sound.defaultVolume;
-    lastDownAtRef.current = 0;
-    onVolumeChange(targetVol);
+    lastDownAtRef.current = -Infinity;
+    onVolumeChange(sound.id, targetVol, gestureRef.current);
   };
 
   const fillOpacity = isActive ? 0.52 + (clampedVol / 100) * 0.48 : 0;
@@ -201,7 +202,7 @@ export const SoundCard: React.FC<SoundCardProps> = ({
         <button
           type="button"
           className="channel-toggle-btn"
-          onClick={onToggle}
+          onClick={() => onToggle(sound.id)}
           aria-pressed={isActive}
           aria-label={`切换 ${sound.name}，当前${isActive ? `音量 ${clampedVol}%` : '已关闭'}`}
         >
@@ -224,7 +225,7 @@ export const SoundCard: React.FC<SoundCardProps> = ({
         <button
           type="button"
           className="channel-h-toggle"
-          onClick={onToggle}
+          onClick={() => onToggle(sound.id)}
           aria-pressed={isActive}
           aria-label={`切换 ${sound.name}`}
         >
@@ -242,7 +243,11 @@ export const SoundCard: React.FC<SoundCardProps> = ({
             max={100}
             step={1}
             value={clampedVol}
-            onChange={(e) => onVolumeChange(Number(e.target.value))}
+            onPointerDown={() => { gestureRef.current = Symbol(); }}
+            onPointerUp={() => { gestureRef.current = undefined; }}
+            onPointerCancel={() => { gestureRef.current = undefined; }}
+            onBlur={() => { gestureRef.current = undefined; }}
+            onChange={(e) => onVolumeChange(sound.id, Number(e.target.value), gestureRef.current)}
             aria-label={`${sound.name}音量`}
             className={`h-slider is-wide${isActive ? '' : ' is-inactive'}`}
             style={{ '--slider-pct': `${clampedVol}%` } as React.CSSProperties}
@@ -255,4 +260,4 @@ export const SoundCard: React.FC<SoundCardProps> = ({
       </div>
     </>
   );
-};
+});

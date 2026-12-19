@@ -97,6 +97,21 @@ export const SettingsPopover: React.FC<SettingsPopoverProps> = ({
               </button>
             </div>
 
+            {(['snap', 'fade'] as const).map(key => {
+              const enabled = desktop.miniOptions[key];
+              const title = key === 'snap' ? '悬浮窗贴边' : '闲置自动透明';
+              return <div className="settings-row" key={key}>
+                <div className="settings-row-text">
+                  <span className="settings-label">{title}</span>
+                  <span className="settings-sub">{key === 'snap' ? '拖近屏幕边缘后松手吸附' : '移开 3 秒后淡化，靠近恢复'}</span>
+                </div>
+                <button type="button" role="switch" aria-label={title} aria-checked={enabled}
+                  className={'arch-toggle-btn' + (enabled ? ' is-on' : '')}
+                  onClick={() => desktop.setMiniOption(key, !enabled)}>
+                  <span className="arch-check-dot" />{enabled ? '已开启' : '已关闭'}
+                </button>
+              </div>;
+            })}
             <div className="settings-hotkeys-block">
               <span className="settings-label">全局快捷键（后台随时生效）</span>
               <ul className="shortcuts-list">

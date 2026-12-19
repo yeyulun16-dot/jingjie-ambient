@@ -10,6 +10,15 @@ internal static class NativeMethods
     public const int WM_NCHITTEST = 0x0084;
     public const int WM_NCLBUTTONDOWN = 0x00A1;
     public const int WM_HOTKEY = 0x0312;
+    public const int WM_WTSSESSION_CHANGE = 0x02B1;
+    public const int WM_POWERBROADCAST = 0x0218;
+    public const int WM_EXITSIZEMOVE = 0x0232;
+
+    [DllImport("Wtsapi32.dll")]
+    public static extern bool WTSRegisterSessionNotification(IntPtr handle, int flags);
+
+    [DllImport("Wtsapi32.dll")]
+    public static extern bool WTSUnRegisterSessionNotification(IntPtr handle);
 
     // Window styles
     public const int WS_CAPTION = 0x00C00000;

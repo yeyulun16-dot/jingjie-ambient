@@ -267,9 +267,10 @@ export const AmbientCanvas: React.FC<AmbientCanvasProps> = ({
       smoothedPx += (desiredPx - smoothedPx) * parallaxAlpha;
       smoothedPy += (desiredPy - smoothedPy) * parallaxAlpha;
 
-      resolveTargetAtmosphere(props.mood, props.volumes, targetAtmo);
+      const levels = audioEngine.getVisualLevels(props.volumes);
+      resolveTargetAtmosphere(props.mood, levels, targetAtmo);
       stepAtmosphere(currentAtmo, targetAtmo, colorAlpha);
-      stepNormalizedVolumes(currentVols, props.volumes, volAlpha);
+      stepNormalizedVolumes(currentVols, levels, volAlpha);
 
       const targetWarmth = Number.isFinite(props.warmth)
         ? Math.max(0, Math.min(100, props.warmth))

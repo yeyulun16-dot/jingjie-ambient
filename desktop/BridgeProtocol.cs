@@ -39,6 +39,11 @@ internal sealed class IncomingBridgeMessage
     public string? SceneName { get; set; }
     public string? ActivePresetId { get; set; }
     public bool? Enabled { get; set; }
+    public bool? Snap { get; set; }
+    public bool? Pinned { get; set; }
+    public bool? Fade { get; set; }
+    public int? X { get; set; }
+    public int? Y { get; set; }
 }
 
 internal sealed record HostInitMessage(
@@ -77,3 +82,5 @@ internal sealed record AppSyncSnapshot(
     string SceneName,
     string? ActivePresetId
 );
+
+internal sealed record HostMiniMessage(string Type, bool Enabled, bool Pinned);

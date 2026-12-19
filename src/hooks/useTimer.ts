@@ -1,14 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../audio';
+import { isDesktopHost, subscribeDesktopMessages } from '../utils/desktopBridge';
+import { SessionClock } from '../utils/sessionClock';
+import { defaultTimer, loadValue, preferencesOf, TIMER_KEY, validTimer, type TimerPreferences } from '../utils/workspace';
 import type { PomodoroPhase, TimerMode, TimerState } from '../types/mixer';
 
 export interface UseTimerOptions {
+  onFocusProgress?: (start: number, end: number, complete: boolean, final: boolean) => void;
   onSleepFade?: (multiplier: number) => void;
   onSleepComplete?: () => void;
   onPomodoroPhaseComplete?: (completedPhase: PomodoroPhase) => void;
 }
 
 export interface UseTimerReturn {
+  smartPause: boolean;
+  toggleSmartPause: () => void;
+  launchTimer: (prefs: TimerPreferences) => void;
   timer: TimerState;
   setMode: (mode: TimerMode) => void;
   setSleepMinutes: (minutes: number) => void;
@@ -20,7 +27,6 @@ export interface UseTimerReturn {
   skipPomodoroPhase: () => void;
 }
 
-const DEFAULT_SLEEP_MINUTES = 30;
 const DEFAULT_FADE_OUT_SECONDS = 30;
 const DEFAULT_FOCUS_MINUTES = 25;
 const DEFAULT_BREAK_MINUTES = 5;
@@ -34,30 +40,48 @@ function computeFadeOutSeconds(totalSeconds: number): number {
   return Math.max(1, Math.round(totalSeconds * 0.5));
 }
 
-function createInitialTimerState(): TimerState {
-  const totalSeconds = DEFAULT_SLEEP_MINUTES * 60;
+function createInitialTimerState(prefs: TimerPreferences): TimerState {
+  const totalSeconds = (prefs.mode === 'sleep' ? prefs.sleepPresetMinutes : prefs.focusMinutes) * 60;
   return {
-    mode: 'sleep',
+    mode: prefs.mode,
     isRunning: false,
     remainingSeconds: totalSeconds,
     totalSeconds,
-    sleepPresetMinutes: DEFAULT_SLEEP_MINUTES,
+    sleepPresetMinutes: prefs.sleepPresetMinutes,
     fadeOutSeconds: computeFadeOutSeconds(totalSeconds),
     isFadingOut: false,
     pomodoroPhase: 'focus',
-    focusMinutes: DEFAULT_FOCUS_MINUTES,
-    breakMinutes: DEFAULT_BREAK_MINUTES,
+    focusMinutes: prefs.focusMinutes,
+    breakMinutes: prefs.breakMinutes,
     completedSessions: 0,
-    chimeEnabled: true,
+    chimeEnabled: prefs.chimeEnabled,
   };
 }
 
 export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
-  const [timer, setTimer] = useState<TimerState>(createInitialTimerState);
+  const [initial] = useState(() => loadValue(TIMER_KEY, validTimer, defaultTimer));
+  const [timer, setTimer] = useState(() => createInitialTimerState(initial));
+  const [smartPause, setSmartPause] = useState(initial.smartPause);
+  const [session, setSession] = useState(0);
+  const away = useRef(false);
+  const onPresence = useRef<((absent: boolean, at: number) => void) | null>(null);
+  useEffect(() => subscribeDesktopMessages(message => {
+    if (message.type !== 'host:presence') return;
+    away.current = message.away;
+    onPresence.current?.(message.away, message.at);
+  }), []);
+  const preferences = JSON.stringify(preferencesOf(timer, smartPause));
+  useEffect(() => {
+    try { localStorage.setItem(TIMER_KEY, preferences); } catch { /* Keep in memory. */ }
+  }, [preferences]);
 
   const timerRef = useRef<TimerState>(timer);
   timerRef.current = timer;
 
+  const pausedMs = useRef<number | null>(null);
+  const deadline = useRef(0);
+  const onFocusProgress = useRef(options.onFocusProgress);
+  onFocusProgress.current = options.onFocusProgress;
   const onSleepFadeRef = useRef(options.onSleepFade);
   const onSleepCompleteRef = useRef(options.onSleepComplete);
   const onPomodoroPhaseCompleteRef = useRef(options.onPomodoroPhaseComplete);
@@ -98,16 +122,44 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     const initialRemaining = startState.remainingSeconds > 0
       ? startState.remainingSeconds
       : startState.totalSeconds;
-    const targetEndMs = Date.now() + initialRemaining * 1000;
+    const started = Date.now();
+    const clock = new SessionClock(started, pausedMs.current ?? initialRemaining * 1000);
+    pausedMs.current = null;
+    deadline.current = clock.deadline;
+    const automatic = startState.mode === 'pomodoro' && smartPause && isDesktopHost();
+    const record = startState.mode === 'pomodoro' && startState.pomodoroPhase === 'focus'
+      ? onFocusProgress.current : undefined;
+    const checkpoint = (now: number, final: boolean) => {
+      if (!record) return;
+      if (final || now - clock.cursor >= 1000) {
+        const slice = clock.advance(now);
+        if (slice) record(slice.start, slice.end, slice.complete, final);
+      }
+    };
+    const onLeave = () => checkpoint(Date.now(), true);
+    if (record) window.addEventListener('pagehide', onLeave);
 
     let intervalId: number | null = null;
     let completed = false;
 
+    let lastTick = started;
+    let deferred = false;
     const tick = () => {
-      if (completed) return;
+      if (completed || clock.away) return;
 
       const current = timerRef.current;
-      const remainingMs = Math.max(0, targetEndMs - Date.now());
+      const now = Date.now();
+      const gap = now - lastTick;
+      lastTick = now;
+      // Let queued power messages arrive first when the renderer wakes from a long suspension.
+      if (automatic && gap > 5000 && !deferred) {
+        deferred = true;
+        return;
+      }
+      deferred = false;
+      const remainingMs = Math.max(0, clock.deadline - now);
+      checkpoint(now, remainingMs === 0);
+      if (remainingMs === 0) pausedMs.current = null;
       const remainingSecFloat = remainingMs / 1000;
       const displaySeconds = Math.min(current.totalSeconds, Math.ceil(remainingSecFloat));
 
@@ -195,18 +247,55 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
       }
     };
 
-    tick();
+    if (automatic) {
+      onPresence.current = (absent, at) => {
+        if (completed || absent === clock.away) return;
+        const slice = clock.setAway(absent, Math.min(at, Date.now()));
+        if (slice) record?.(slice.start, slice.end, slice.complete, true);
+        deadline.current = clock.deadline;
+        lastTick = Date.now();
+        if (absent) {
+          const remainingSeconds = Math.ceil((clock.deadline - clock.cursor) / 1000);
+          setTimer(prev => ({ ...prev, remainingSeconds }));
+        } else tick();
+      };
+      if (away.current) onPresence.current(true, started);
+    }
     intervalId = window.setInterval(tick, TICK_INTERVAL_MS);
+    tick();
 
     return () => {
+      window.removeEventListener('pagehide', onLeave);
+      onPresence.current = null;
+      if (!completed) checkpoint(pausedMs.current === null ? Date.now() : clock.deadline - pausedMs.current, true);
       if (intervalId !== null) {
         window.clearInterval(intervalId);
       }
     };
-  }, [timer.isRunning, timer.mode, timer.pomodoroPhase, timer.totalSeconds, cancelFadeRestore]);
+  }, [timer.isRunning, timer.mode, timer.pomodoroPhase, timer.totalSeconds, cancelFadeRestore, session, smartPause]);
+
+  const launchTimer = (prefs: TimerPreferences) => {
+    pausedMs.current = null;
+    restoreFadeImmediately();
+    setSession(n => n + 1);
+    // A sleep plan shouldn't reset the user's usual work/break durations or chime.
+    setTimer(prev => {
+      const merged = preferencesOf(prev, smartPause);
+      merged.mode = prefs.mode;
+      if (prefs.mode === 'sleep') merged.sleepPresetMinutes = prefs.sleepPresetMinutes;
+      else {
+        merged.focusMinutes = prefs.focusMinutes;
+        merged.breakMinutes = prefs.breakMinutes;
+        merged.chimeEnabled = prefs.chimeEnabled;
+      }
+      return { ...createInitialTimerState(merged), isRunning: true };
+    });
+  };
 
   const setMode = useCallback(
     (mode: TimerMode) => {
+      if (timerRef.current.mode === mode) return;
+      pausedMs.current = null;
       restoreFadeImmediately();
       setTimer((prev) => {
         if (mode === 'sleep') {
@@ -240,9 +329,9 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
   const setSleepMinutes = useCallback(
     (minutes: number) => {
       if (!Number.isFinite(minutes)) return;
-      const clampedMinutes = Math.max(0.1, Math.min(480, minutes));
-      const normalizedPreset =
-        clampedMinutes < 1 ? Math.round(clampedMinutes * 100) / 100 : Math.round(clampedMinutes);
+      const normalizedPreset = Math.round(Math.max(1, Math.min(240, minutes)));
+      if (timerRef.current.sleepPresetMinutes === normalizedPreset) return;
+      pausedMs.current = null;
       const totalSeconds = Math.max(5, Math.round(normalizedPreset * 60));
       const fadeOutSeconds = computeFadeOutSeconds(totalSeconds);
 
@@ -271,12 +360,14 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
 
   const setPomodoroDurations = useCallback((focusMinutes: number, breakMinutes: number) => {
     const safeFocus = Number.isFinite(focusMinutes)
-      ? Math.max(1, Math.min(180, Math.round(focusMinutes)))
+      ? Math.max(1, Math.min(120, Math.round(focusMinutes)))
       : DEFAULT_FOCUS_MINUTES;
     const safeBreak = Number.isFinite(breakMinutes)
       ? Math.max(1, Math.min(60, Math.round(breakMinutes)))
       : DEFAULT_BREAK_MINUTES;
 
+    if (timerRef.current.focusMinutes === safeFocus && timerRef.current.breakMinutes === safeBreak) return;
+    pausedMs.current = null;
     setTimer((prev) => {
       if (prev.mode !== 'pomodoro') {
         return {
@@ -325,15 +416,20 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
   }, [cancelFadeRestore]);
 
   const pauseTimer = useCallback(() => {
+    if (!timerRef.current.isRunning) return;
+    const remaining = Math.max(1, deadline.current - Date.now());
+    pausedMs.current = remaining;
     restoreFadeImmediately();
     setTimer((prev) => ({
       ...prev,
+      remainingSeconds: Math.ceil(remaining / 1000),
       isRunning: false,
       isFadingOut: false,
     }));
   }, [restoreFadeImmediately]);
 
   const resetTimer = useCallback(() => {
+    pausedMs.current = null;
     restoreFadeImmediately();
     setTimer((prev) => {
       if (prev.mode === 'sleep') {
@@ -360,6 +456,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
   }, [restoreFadeImmediately]);
 
   const skipPomodoroPhase = useCallback(() => {
+    pausedMs.current = null;
     setTimer((prev) => {
       const nextPhase: PomodoroPhase = prev.pomodoroPhase === 'focus' ? 'break' : 'focus';
       const nextDuration = (nextPhase === 'focus' ? prev.focusMinutes : prev.breakMinutes) * 60;
@@ -376,6 +473,9 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
 
   return {
     timer,
+    launchTimer,
+    smartPause,
+    toggleSmartPause: () => { if (!timer.isRunning) setSmartPause(v => !v); },
     setMode,
     setSleepMinutes,
     setPomodoroDurations,

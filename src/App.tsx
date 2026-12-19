@@ -1,10 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play, X } from 'lucide-react';
+import { AudioLines, Pause, Play, X } from 'lucide-react';
 import { CURATED_PRESETS } from './data/presets';
 import { SOUNDS } from './data/sounds';
 import { useDesktopBridge } from './hooks/useDesktopBridge';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useMixerState } from './hooks/useMixerState';
+import { useEvolution } from './hooks/useEvolution';
+import { chooseProfile } from './audio/evolution';
+import { useFocusLog } from './hooks/useFocusLog';
+import { FocusCenter } from './components/FocusCenter';
+import { MiniPlayer } from './components/MiniPlayer';
+import { Plans, rhythm } from './components/Plans';
+import { BackupPanel } from './components/BackupPanel';
+import { loadValue, PLANS_KEY, preferencesOf, restoreWorkspace, validPlans, type Plan } from './utils/workspace';
+import './styles/features.css';
 import { useTimer } from './hooks/useTimer';
 import type {
   PerformanceMode,
@@ -14,6 +23,7 @@ import type {
   SoundId,
   ThemeMood,
 } from './types/mixer';
+import type { HistoryDirection } from './utils/mixHistory';
 import { AmbientCanvas } from './components/AmbientCanvas';
 import { CustomPresetModal } from './components/CustomPresetModal';
 import { HorizonScope, MasterBar } from './components/MasterBar';
@@ -51,6 +61,12 @@ const DIAL_TICKS = Array.from({ length: 36 }, (_, i) => {
 
 export const App: React.FC = () => {
   const {
+    launchMix,
+    flushSave,
+    canUndo,
+    canRedo,
+    moveHistory,
+    surpriseLabel,
     volumes,
     isPlaying,
     masterVolume,
@@ -78,6 +94,10 @@ export const App: React.FC = () => {
     setFadeMultiplier,
   } = useMixerState();
 
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [plans, setPlans] = useState(() => loadValue(PLANS_KEY, validPlans, []));
+  const focus = useFocusLog();
+  const evolution = useEvolution(chooseProfile(activeMood, volumes), isPlaying && activeSoundCount > 0);
   const [selectedCategory, setSelectedCategory] = useState<SoundCategory | 'all'>('all');
   const [onlyActive, setOnlyActive] = useState(false);
   const [isConsoleCollapsed, setIsConsoleCollapsed] = useState(false);
@@ -86,7 +106,6 @@ export const App: React.FC = () => {
   const [isTimerOpen, setIsTimerOpen] = useState(false);
   const [isPresetModalOpen, setIsPresetModalOpen] = useState(false);
   const [isZen, setIsZen] = useState(false);
-  const [surpriseLabel, setSurpriseLabel] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
@@ -138,7 +157,6 @@ export const App: React.FC = () => {
         CURATED_PRESETS.find((p) => p.id === presetId) ??
         customPresetsRef.current.find((p) => p.id === presetId);
       if (target) {
-        setSurpriseLabel(null);
         applyPreset(target, true);
         setSceneSwitchSeq((n) => n + 1);
       }
@@ -172,6 +190,9 @@ export const App: React.FC = () => {
 
   const {
     timer,
+    launchTimer,
+    smartPause,
+    toggleSmartPause,
     setMode,
     setSleepMinutes,
     setPomodoroDurations,
@@ -181,6 +202,7 @@ export const App: React.FC = () => {
     resetTimer,
     skipPomodoroPhase,
   } = useTimer({
+    onFocusProgress: focus.record,
     onSleepFade: setFadeMultiplier,
     onSleepComplete: handleSleepComplete,
     onPomodoroPhaseComplete: handlePomodoroPhaseComplete,
@@ -188,14 +210,12 @@ export const App: React.FC = () => {
 
   const handleSurpriseMix = useCallback(() => {
     const result = applySurpriseMix();
-    setSurpriseLabel(result.label);
     setSceneSwitchSeq((n) => n + 1);
     showToast(`随机灵感 · ${result.label}`);
   }, [applySurpriseMix, showToast]);
 
   const handleSelectPreset = useCallback(
     (preset: ScenePreset) => {
-      setSurpriseLabel(null);
       applyPreset(preset, true);
       setSceneSwitchSeq((n) => n + 1);
     },
@@ -203,7 +223,6 @@ export const App: React.FC = () => {
   );
 
   const handleResetMix = useCallback(() => {
-    setSurpriseLabel(null);
     resetMix();
     showToast('已归零全部音轨');
   }, [resetMix, showToast]);
@@ -253,14 +272,23 @@ export const App: React.FC = () => {
 
   const handleQuickMuteChannel = useCallback(
     (id: SoundId, name: string) => {
-      setSurpriseLabel(null);
-      setSoundVolume(id, 0);
+      toggleSound(id);
       showToast(`已静音 · ${name}`);
     },
-    [setSoundVolume, showToast]
+    [toggleSound, showToast]
   );
 
+  const handleHistory = useCallback((direction: HistoryDirection) => {
+    if (!moveHistory(direction)) return;
+    setSceneSwitchSeq(n => n + 1);
+    showToast(direction === 'undo' ? '已撤销上一步混音' : '已重做混音');
+  }, [moveHistory, showToast]);
+
   useKeyboardShortcuts({
+    onHistory: handleHistory,
+    isDialogOpen: isPresetModalOpen || isTimerOpen || statsOpen,
+    isMini: desktop.isMini,
+    onExitMini: () => desktop.setMini(false),
     onTogglePlay: togglePlay,
     onToggleMute: toggleMute,
     onSurpriseMix: handleSurpriseMix,
@@ -316,6 +344,37 @@ export const App: React.FC = () => {
     });
   }, [syncDesktopState, isPlaying, isMuted, heroTitle, activePresetId]);
 
+  if (desktop.isMini) {
+    return (
+      <MiniPlayer desktop={desktop} scene={heroTitle} timer={timer} task={focus.task}
+        playing={isPlaying} muted={isMuted} volume={masterVolume}
+        onPlay={togglePlay} onMute={toggleMute} onVolume={setMasterVolume}
+        onTimer={timer.isRunning ? pauseTimer : startTimer} />
+    );
+  }
+
+  const showStats = () => {
+    setIsTimerOpen(false);
+    setStatsOpen(true);
+  };
+
+  const prefs = preferencesOf(timer, smartPause);
+  const currentMix = { volumes, masterVolume, warmth, activePresetId, activeMood };
+  const launchPlan = (plan: Plan) => {
+    if ((timer.isRunning || (timer.remainingSeconds > 0 && timer.remainingSeconds < timer.totalSeconds)) &&
+        !window.confirm('结束当前计时并启动「' + plan.name + '」？已专注的时间会保留。')) return;
+    setIsTimerOpen(false);
+    setSceneSwitchSeq(n => n + 1);
+    launchMix(plan.mix, plan.scene, plan.muted);
+    focus.setTask(plan.task);
+    evolution.setEnabled(plan.evolution);
+    launchTimer(plan.timer);
+    setIsZen(plan.view === 'zen');
+    if (desktop.isDesktop && plan.view === 'mini') desktop.setMini(true);
+    else if (desktop.isDesktop && plan.view === 'tray') desktop.closeToTray();
+    else showToast('已启动「' + plan.name + '」 · ' + rhythm(plan));
+  };
+
   return (
     <div
       data-mood={activeMood}
@@ -358,6 +417,7 @@ export const App: React.FC = () => {
             setIsPresetModalOpen(false);
             setIsTimerOpen((prev) => !prev);
           }}
+          onStats={showStats}
           onEnterZen={() => {
             setIsTimerOpen(false);
             setIsPresetModalOpen(false);
@@ -379,7 +439,23 @@ export const App: React.FC = () => {
               <span>· {activeSoundCount} CHANNELS</span>
             </div>
 
-            <h2 className="hero-scene-title">{heroTitle}</h2>
+            <div className="scene-heading">
+              <h2 className="hero-scene-title">{heroTitle}</h2>
+              <button type="button" className="evolution-switch" role="switch" aria-label="动态声景演化"
+                aria-checked={evolution.enabled} onClick={evolution.toggle}
+                title="让已开启的音轨随时间自然起伏，推子保持原位">
+                <AudioLines size={15} />
+                声景演化
+                {evolution.enabled && <span>{!isPlaying || !activeSoundCount ? '待播放' : evolution.stage}</span>}
+                <i aria-hidden="true" />
+              </button>
+              {plans.length > 0 && <div className="plan-shortcuts" aria-label="一键方案">
+                {plans.slice(0, 3).map(p => <button key={p.name} title={p.scene + ' · ' + rhythm(p)}
+                  onClick={() => launchPlan(p)} aria-label={'启动方案 ' + p.name}>
+                  <Play size={10} fill="currentColor" /><span>{p.name}</span>
+                </button>)}
+              </div>}
+            </div>
             <p className="hero-scene-desc">{heroSubtitle}</p>
 
             <div className="hero-transport-row">
@@ -519,6 +595,9 @@ export const App: React.FC = () => {
             onMasterVolumeChange={setMasterVolume}
             onToggleMute={toggleMute}
             onWarmthChange={setWarmth}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            onHistory={handleHistory}
             onResetMix={handleResetMix}
             onToggleCollapse={() => setIsConsoleCollapsed((prev) => !prev)}
           />
@@ -535,27 +614,47 @@ export const App: React.FC = () => {
               sceneSwitchSeq={sceneSwitchSeq}
               onSelectCategory={setSelectedCategory}
               onToggleOnlyActive={() => setOnlyActive((prev) => !prev)}
-              onToggleSound={(id) => {
-                setSurpriseLabel(null);
-                toggleSound(id);
-              }}
-              onSetSoundVolume={(id, vol) => {
-                setSurpriseLabel(null);
-                setSoundVolume(id, vol);
-              }}
+              onToggleSound={toggleSound}
+              onSetSoundVolume={setSoundVolume}
               onLoadDefaultScene={() => {
                 setOnlyActive(false);
                 setSelectedCategory('all');
-                setSurpriseLabel(null);
-                applyPreset(CURATED_PRESETS[0], true);
-                setSceneSwitchSeq((n) => n + 1);
+                handleSelectPreset(CURATED_PRESETS[0]);
               }}
             />
           )}
         </section>
       </div>
 
+      {statsOpen && (
+        <FocusCenter days={focus.days} saved={focus.saved}
+          running={timer.mode === 'pomodoro' && timer.pomodoroPhase === 'focus' && timer.isRunning}
+          onClose={() => setStatsOpen(false)}
+          onTimer={() => {
+            setStatsOpen(false);
+            if (timer.mode === 'sleep' && !timer.isRunning && timer.remainingSeconds === timer.totalSeconds) {
+              setMode('pomodoro');
+            }
+            setIsTimerOpen(true);
+          }} />
+      )}
+
       <TimerPanel
+        desktop={desktop.isDesktop}
+        smartPause={smartPause}
+        onToggleSmartPause={toggleSmartPause}
+        plans={<Plans desktop={desktop.isDesktop} plans={plans} onLaunch={launchPlan}
+          current={{ name: '', scene: heroTitle, mix: currentMix, muted: isMuted, timer: prefs,
+            task: focus.task, evolution: evolution.enabled, view: 'main' }}
+          onSave={next => {
+            if (!validPlans(next)) return false;
+            try { localStorage.setItem(PLANS_KEY, JSON.stringify(next)); } catch { return false; }
+            setPlans(next);
+            return true;
+          }} />}
+        task={focus.task}
+        onTask={focus.setTask}
+        onStats={showStats}
         isOpen={isTimerOpen}
         timer={timer}
         onClose={handleCloseTimer}
@@ -570,6 +669,18 @@ export const App: React.FC = () => {
       />
 
       <CustomPresetModal
+        backup={<BackupPanel running={timer.isRunning} current={{
+          mix: { ...currentMix, performanceMode, muted: isMuted }, presets: customPresets, days: focus.days,
+          plans, timer: prefs, mini: desktop.miniOptions, evolution: evolution.enabled,
+        }} onRestore={data => {
+          if (timer.isRunning) return;
+          // Drain pending writes before replacement so pagehide cannot restore stale snapshots.
+          focus.flush();
+          flushSave();
+          restoreWorkspace(localStorage, data);
+          focus.discardPending();
+          window.location.reload();
+        }} />}
         isOpen={isPresetModalOpen}
         sounds={SOUNDS}
         volumes={volumes}

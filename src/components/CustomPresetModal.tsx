@@ -10,6 +10,7 @@ import {
 import type { MixVolumes, ScenePreset, SoundMeta, ThemeMood } from '../types/mixer';
 
 interface CustomPresetModalProps {
+  backup: React.ReactNode;
   isOpen: boolean;
   sounds: SoundMeta[];
   volumes: MixVolumes;
@@ -46,6 +47,7 @@ const MOOD_COLOR_MAP: Record<ThemeMood, string> = {
 };
 
 export const CustomPresetModal: React.FC<CustomPresetModalProps> = ({
+  backup,
   isOpen,
   sounds,
   volumes,
@@ -59,7 +61,7 @@ export const CustomPresetModal: React.FC<CustomPresetModalProps> = ({
   onExportJson,
   onImportJson,
 }) => {
-  const [tab, setTab] = useState<'save' | 'manage'>('save');
+  const [tab, setTab] = useState<'save' | 'manage' | 'backup'>('save');
   const [name, setName] = useState('');
   const [selectedMood, setSelectedMood] = useState<ThemeMood>(
     activeMood === 'custom' ? 'rainy' : activeMood
@@ -191,7 +193,7 @@ export const CustomPresetModal: React.FC<CustomPresetModalProps> = ({
         </div>
 
         <div className="panel-body">
-          <div className="editorial-tabs" role="tablist">
+          <div className="editorial-tabs workspace-tabs" role="tablist">
             <button
               type="button"
               role="tab"
@@ -214,8 +216,10 @@ export const CustomPresetModal: React.FC<CustomPresetModalProps> = ({
                 setFeedback(null);
               }}
             >
-              <span>管理与备份 ({customPresets.length})</span>
+              <span>场景管理 ({customPresets.length})</span>
             </button>
+            <button type="button" role="tab" aria-selected={tab === 'backup'} className="editorial-tab-btn"
+              onClick={() => { setTab('backup'); setFeedback(null); }}>完整备份</button>
           </div>
 
           {feedback && (
@@ -224,7 +228,7 @@ export const CustomPresetModal: React.FC<CustomPresetModalProps> = ({
             </div>
           )}
 
-          {tab === 'save' ? (
+          {tab === 'backup' ? backup : tab === 'save' ? (
             <form onSubmit={handleSaveSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
               <div>
                 <span className="field-label">当前声景配置（暖度 {Math.round(warmth)}）</span>

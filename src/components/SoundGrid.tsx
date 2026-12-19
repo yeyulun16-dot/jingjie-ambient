@@ -15,7 +15,7 @@ interface SoundGridProps {
   onSelectCategory: (category: SoundCategory | 'all') => void;
   onToggleOnlyActive: () => void;
   onToggleSound: (id: SoundId) => void;
-  onSetSoundVolume: (id: SoundId, volume: number) => void;
+  onSetSoundVolume: (id: SoundId, volume: number, gesture?: symbol) => void;
   onLoadDefaultScene: () => void;
 }
 
@@ -109,7 +109,7 @@ export const SoundGrid: React.FC<SoundGridProps> = ({
       const target = e.target as HTMLElement | null;
       const onVerticalFader = target?.closest('.v-fader') !== null;
       if (onVerticalFader && !e.shiftKey) return;
-      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         e.preventDefault();
         el.scrollLeft += e.deltaY;
       }
@@ -126,8 +126,9 @@ export const SoundGrid: React.FC<SoundGridProps> = ({
   // Smoothly scroll highlighted channel into view on the 24-channel deck
   useEffect(() => {
     if (!highlightedSoundId || !deckRef.current) return;
+    const attr = window.matchMedia('(max-width: 959px)').matches ? 'data-sound-id-mobile' : 'data-sound-id';
     const target = deckRef.current.querySelector<HTMLElement>(
-      `[data-sound-id="${highlightedSoundId}"]`
+      `[${attr}="${highlightedSoundId}"]`
     );
     if (target) {
       target.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
@@ -255,8 +256,8 @@ export const SoundGrid: React.FC<SoundGridProps> = ({
               volume={volumes[sound.id] ?? 0}
               isPlaying={isPlaying}
               isHighlighted={highlightedSoundId === sound.id}
-              onToggle={() => onToggleSound(sound.id)}
-              onVolumeChange={(vol) => onSetSoundVolume(sound.id, vol)}
+              onToggle={onToggleSound}
+              onVolumeChange={onSetSoundVolume}
               onHoverChannel={setHoveredChannel}
             />
           ))}

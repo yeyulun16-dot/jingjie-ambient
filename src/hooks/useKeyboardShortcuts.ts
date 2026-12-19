@@ -1,6 +1,11 @@
 import { useEffect, useRef } from 'react';
+import type { HistoryDirection } from '../utils/mixHistory';
 
 export interface UseKeyboardShortcutsOptions {
+  onHistory: (direction: HistoryDirection) => void;
+  isDialogOpen: boolean;
+  isMini: boolean;
+  onExitMini: () => void;
   onTogglePlay: () => void;
   onToggleMute: () => void;
   onSurpriseMix: () => void;
@@ -44,12 +49,25 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-
       const current = optionsRef.current;
+      if (event.altKey || current.isDialogOpen) return;
+      if (event.ctrlKey || event.metaKey) {
+        if (isTextInputElement(event.target)) return;
+        const key = event.key.toLowerCase();
+        if (key === 'z' || (key === 'y' && !event.shiftKey)) {
+          event.preventDefault();
+          if (!event.repeat) current.onHistory(key === 'y' || event.shiftKey ? 'redo' : 'undo');
+        }
+        return;
+      }
 
       // Allow Escape to exit Zen mode even if a range slider inside Zen overlay has focus.
       if (event.key === 'Escape') {
+        if (current.isMini) {
+          event.preventDefault();
+          current.onExitMini();
+          return;
+        }
         if (current.isZen && !isTextInputElement(event.target)) {
           event.preventDefault();
           current.onExitZen();
@@ -81,7 +99,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       } else if (lower === 'r') {
         event.preventDefault();
         current.onSurpriseMix();
-      } else if (lower === 'f') {
+      } else if (lower === 'f' && !current.isMini) {
         event.preventDefault();
         current.onToggleZen();
       }
