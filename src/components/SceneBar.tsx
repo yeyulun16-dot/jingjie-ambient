@@ -1,0 +1,492 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Bookmark,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  HelpCircle,
+  Maximize2,
+  Minus,
+  Shuffle,
+  SlidersHorizontal,
+  Square,
+  Timer,
+  X,
+} from 'lucide-react';
+import type { PerformanceMode, ScenePreset, TimerState } from '../types/mixer';
+import type { DesktopBridgeApi } from '../hooks/useDesktopBridge';
+import { SettingsPopover } from './SettingsPopover';
+
+interface SceneBarProps {
+  curatedPresets: ScenePreset[];
+  customPresets: ScenePreset[];
+  activePresetId: string | null;
+  timer: TimerState;
+  isTimerOpen: boolean;
+  performanceMode: PerformanceMode;
+  desktop: DesktopBridgeApi;
+  onSelectPreset: (preset: ScenePreset) => void;
+  onDeleteCustomPreset: (id: string) => void;
+  onSurpriseMix: () => void;
+  onOpenPresetModal: () => void;
+  onToggleTimerPanel: () => void;
+  onEnterZen: () => void;
+  onSetPerformanceMode: (mode: PerformanceMode) => void;
+}
+
+const PERF_MODE_LABELS: Record<PerformanceMode, string> = {
+  static: '极简静态',
+  eco: '均衡省电',
+  smooth: '极致流畅',
+};
+
+function formatClock(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function isInteractiveHeaderTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return (
+    target.closest(
+      'button, a, input, textarea, select, [role="button"], [role="dialog"], .scene-nav, .shortcuts-popover, .settings-popover'
+    ) !== null
+  );
+}
+
+export const SceneBar: React.FC<SceneBarProps> = ({
+  curatedPresets,
+  customPresets,
+  activePresetId,
+  timer,
+  isTimerOpen,
+  performanceMode,
+  desktop,
+  onSelectPreset,
+  onDeleteCustomPreset,
+  onSurpriseMix,
+  onOpenPresetModal,
+  onToggleTimerPanel,
+  onEnterZen,
+  onSetPerformanceMode,
+}) => {
+  const [openPopover, setOpenPopover] = useState<'none' | 'settings' | 'shortcuts'>('none');
+  const [iconLoadFailed, setIconLoadFailed] = useState(false);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const settingsRef = useRef<HTMLDivElement | null>(null);
+  const shortcutsRef = useRef<HTMLDivElement | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+
+  const updateScrollEdges = useCallback(() => {
+    const el = navRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(maxScroll - el.scrollLeft > 4);
+  }, []);
+
+  useEffect(() => {
+    const el = navRef.current;
+    if (!el) return;
+    updateScrollEdges();
+    el.addEventListener('scroll', updateScrollEdges, { passive: true });
+    const ro = new ResizeObserver(updateScrollEdges);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener('scroll', updateScrollEdges);
+      ro.disconnect();
+    };
+  }, [updateScrollEdges, curatedPresets.length, customPresets.length]);
+
+  // Keep active scene scrolled into view softly
+  useEffect(() => {
+    if (!activePresetId || !navRef.current) return;
+    const activeEl = navRef.current.querySelector<HTMLElement>(`[data-scene-id="${activePresetId}"]`);
+    if (activeEl) {
+      activeEl.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+    }
+  }, [activePresetId]);
+
+  useEffect(() => {
+    if (openPopover === 'none') return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      const inSettings = settingsRef.current?.contains(target) ?? false;
+      const inShortcuts = shortcutsRef.current?.contains(target) ?? false;
+      if (!inSettings && !inShortcuts) {
+        setOpenPopover('none');
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenPopover('none');
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [openPopover]);
+
+  const scrollRibbon = (dir: -1 | 1) => {
+    const el = navRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * 240, behavior: 'smooth' });
+  };
+
+  const handleHeaderMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    if (!desktop.isDesktop || e.button !== 0) return;
+    if (isInteractiveHeaderTarget(e.target)) return;
+    desktop.startDrag();
+  };
+
+  const handleHeaderDoubleClick = (e: React.MouseEvent<HTMLElement>) => {
+    if (!desktop.isDesktop) return;
+    if (isInteractiveHeaderTarget(e.target)) return;
+    desktop.toggleMaximize();
+  };
+
+  const fadeClass =
+    canScrollLeft && canScrollRight
+      ? ' fade-both'
+      : canScrollLeft
+        ? ' fade-left'
+        : canScrollRight
+          ? ' fade-right'
+          : '';
+
+  const timerActive = timer.isRunning;
+
+  return (
+    <header
+      className={`editorial-header${desktop.isDesktop ? ' is-desktop-titlebar' : ''}`}
+      onMouseDown={handleHeaderMouseDown}
+      onDoubleClick={handleHeaderDoubleClick}
+    >
+      <div className="brand-lockup">
+        {!iconLoadFailed ? (
+          <img
+            src="/app-icon.png"
+            alt="静界"
+            className="brand-app-icon"
+            draggable={false}
+            onError={() => setIconLoadFailed(true)}
+          />
+        ) : (
+          <svg className="brand-emblem-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="10" cy="10" r="8.4" stroke="#DFBE8F" strokeOpacity="0.28" strokeWidth="0.85" />
+            <path
+              d="M4.6 7.4A6.2 6.2 0 0 1 15.4 7.4"
+              stroke="#DFBE8F"
+              strokeOpacity="0.68"
+              strokeWidth="0.95"
+              strokeLinecap="round"
+            />
+            <path
+              d="M15.4 12.6A6.2 6.2 0 0 1 4.6 12.6"
+              stroke="#F2EFE9"
+              strokeOpacity="0.48"
+              strokeWidth="0.85"
+              strokeLinecap="round"
+            />
+            <circle cx="10" cy="10" r="3.4" stroke="#F2EFE9" strokeOpacity="0.72" strokeWidth="0.85" />
+            <circle cx="10" cy="10" r="1.25" fill="#DFBE8F" />
+          </svg>
+        )}
+
+        <div className="brand-wordmark-group">
+          <h1 className="brand-mark-title">静界</h1>
+          <span className="brand-mark-sub">NOCTURNE CONSOLE</span>
+        </div>
+      </div>
+
+      {/* Airy Scrollable 10-Scene Editorial Ribbon */}
+      <div className="scene-ribbon-viewport">
+        {canScrollLeft && (
+          <button
+            type="button"
+            className="ribbon-arrow-btn"
+            onClick={() => scrollRibbon(-1)}
+            aria-label="向左浏览更多场景"
+            title="向左浏览场景"
+          >
+            <ChevronLeft size={13} strokeWidth={1.6} />
+          </button>
+        )}
+
+        <nav ref={navRef} className={`scene-nav${fadeClass}`} aria-label="精选氛围场景">
+          {curatedPresets.map((preset, idx) => {
+            const isActive = activePresetId === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                data-scene-id={preset.id}
+                className={`scene-link${isActive ? ' is-active' : ''}`}
+                onClick={() => onSelectPreset(preset)}
+                title={preset.description}
+                aria-pressed={isActive}
+              >
+                <span className="scene-link-num tabular-nums" aria-hidden="true">
+                  {String(idx + 1).padStart(2, '0')}
+                </span>
+                <span>{preset.name}</span>
+              </button>
+            );
+          })}
+
+          {customPresets.length > 0 && (
+            <>
+              <span className="scene-nav-divider" aria-hidden="true" />
+              {customPresets.map((preset) => {
+                const isActive = activePresetId === preset.id;
+                return (
+                  <div
+                    key={preset.id}
+                    data-scene-id={preset.id}
+                    className={`scene-link${isActive ? ' is-active' : ''}`}
+                    title={preset.description || '自定义氛围场景'}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onSelectPreset(preset)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectPreset(preset);
+                      }
+                    }}
+                  >
+                    <span className="scene-link-diamond" aria-hidden="true">
+                      ◇
+                    </span>
+                    <span>{preset.name}</span>
+                    <button
+                      type="button"
+                      className="scene-link-delete"
+                      aria-label={`删除场景 ${preset.name}`}
+                      title="删除此自定义场景"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteCustomPreset(preset.id);
+                      }}
+                    >
+                      <X size={11} strokeWidth={1.6} />
+                    </button>
+                  </div>
+                );
+              })}
+            </>
+          )}
+        </nav>
+
+        {canScrollRight && (
+          <button
+            type="button"
+            className="ribbon-arrow-btn"
+            onClick={() => scrollRibbon(1)}
+            aria-label="向右浏览更多场景"
+            title="向右浏览场景"
+          >
+            <ChevronRight size={13} strokeWidth={1.6} />
+          </button>
+        )}
+      </div>
+
+      {/* Minimal ghost hairline utilities + Native Desktop Window Controls */}
+      <div className="header-utilities">
+        <button
+          type="button"
+          className="ghost-util-btn"
+          onClick={onSurpriseMix}
+          title="随机生成和谐氛围组合 (快捷键 R)"
+        >
+          <Shuffle size={13} strokeWidth={1.5} />
+          <span>随机</span>
+        </button>
+
+        <button
+          type="button"
+          className="ghost-util-btn"
+          onClick={onOpenPresetModal}
+          title="保存当前混音或导入导出备份"
+        >
+          <Bookmark size={13} strokeWidth={1.5} />
+          <span className="util-label-hide-xs">预设</span>
+        </button>
+
+        <button
+          type="button"
+          className={`ghost-util-btn${isTimerOpen || timerActive ? ' is-active' : ''}`}
+          onClick={onToggleTimerPanel}
+          title="助眠渐弱定时与专注番茄钟"
+        >
+          {timerActive ? (
+            <>
+              <span className="util-status-dot" aria-hidden="true" />
+              <span className="util-timer-readout tabular-nums">
+                {timer.isFadingOut
+                  ? `渐弱 ${formatClock(timer.remainingSeconds)}`
+                  : formatClock(timer.remainingSeconds)}
+              </span>
+            </>
+          ) : (
+            <>
+              <Timer size={13} strokeWidth={1.5} />
+              <span>定时</span>
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
+          className="ghost-util-btn"
+          onClick={onEnterZen}
+          title="进入纯享无干扰模式 (快捷键 F)"
+        >
+          <Maximize2 size={13} strokeWidth={1.5} />
+          <span className="util-label-hide-xs">纯享</span>
+        </button>
+
+        {/* Performance & Desktop Settings Popover */}
+        <div className="shortcuts-anchor" ref={settingsRef}>
+          <button
+            type="button"
+            className={`ghost-util-btn${openPopover === 'settings' ? ' is-active' : ''}`}
+            onClick={() =>
+              setOpenPopover((prev) => (prev === 'settings' ? 'none' : 'settings'))
+            }
+            aria-label="性能与设置"
+            aria-expanded={openPopover === 'settings'}
+            title={`性能与设置 · ${PERF_MODE_LABELS[performanceMode]}`}
+          >
+            <SlidersHorizontal size={13.5} strokeWidth={1.5} />
+          </button>
+
+          {openPopover === 'settings' && (
+            <SettingsPopover
+              performanceMode={performanceMode}
+              onSelectPerformanceMode={onSetPerformanceMode}
+              desktop={desktop}
+            />
+          )}
+        </div>
+
+        {/* Shortcuts Reference Popover */}
+        <div className="shortcuts-anchor" ref={shortcutsRef}>
+          <button
+            type="button"
+            className={`ghost-util-btn${openPopover === 'shortcuts' ? ' is-active' : ''}`}
+            onClick={() =>
+              setOpenPopover((prev) => (prev === 'shortcuts' ? 'none' : 'shortcuts'))
+            }
+            aria-label="快捷键与推子操作指南"
+            aria-expanded={openPopover === 'shortcuts'}
+            title="操控指南"
+          >
+            <HelpCircle size={14} strokeWidth={1.5} />
+          </button>
+
+          {openPopover === 'shortcuts' && (
+            <div className="shortcuts-popover" role="dialog" aria-label="操控指南">
+              <div className="shortcuts-head-bar">
+                <p className="shortcuts-heading">REFERENCE</p>
+                <span className="shortcuts-subtag">操控指南</span>
+              </div>
+              <ul className="shortcuts-list">
+                <li className="shortcuts-row">
+                  <span>播放 / 暂停</span>
+                  <kbd className="kbd-cap">SPACE</kbd>
+                </li>
+                <li className="shortcuts-row">
+                  <span>全局静音</span>
+                  <kbd className="kbd-cap">M</kbd>
+                </li>
+                <li className="shortcuts-row">
+                  <span>随机灵感混音</span>
+                  <kbd className="kbd-cap">R</kbd>
+                </li>
+                <li className="shortcuts-row">
+                  <span>切换纯享模式</span>
+                  <kbd className="kbd-cap">F</kbd>
+                </li>
+                <li className="shortcuts-row">
+                  <span>退出纯享模式</span>
+                  <kbd className="kbd-cap">ESC</kbd>
+                </li>
+              </ul>
+              <div className="shortcuts-divider" />
+              <ul className="shortcuts-list">
+                <li className="shortcuts-row">
+                  <span>微调单轨音量</span>
+                  <kbd className="kbd-cap">推子滚轮</kbd>
+                </li>
+                <li className="shortcuts-row">
+                  <span>归零 / 恢复默认</span>
+                  <kbd className="kbd-cap">双击推子</kbd>
+                </li>
+              </ul>
+              {desktop.isDesktop && (
+                <>
+                  <div className="shortcuts-divider" />
+                  <ul className="shortcuts-list">
+                    <li className="shortcuts-row">
+                      <span>后台播放 / 暂停</span>
+                      <kbd className="kbd-cap">{desktop.hotkey || 'Ctrl+Alt+Space'}</kbd>
+                    </li>
+                    <li className="shortcuts-row">
+                      <span>后台静音切换</span>
+                      <kbd className="kbd-cap">Ctrl+Alt+M</kbd>
+                    </li>
+                  </ul>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Native Frameless Windows 11 Controls (Desktop Host Only) */}
+        {desktop.isDesktop && (
+          <>
+            <span className="win-controls-divider" aria-hidden="true" />
+            <div className="win-controls" role="group" aria-label="窗口控制">
+              <button
+                type="button"
+                className="win-ctrl-btn"
+                onClick={desktop.minimize}
+                aria-label="最小化"
+                title="最小化"
+              >
+                <Minus size={13} strokeWidth={1.5} />
+              </button>
+              <button
+                type="button"
+                className="win-ctrl-btn"
+                onClick={desktop.toggleMaximize}
+                aria-label={desktop.isMaximized ? '还原窗口' : '最大化'}
+                title={desktop.isMaximized ? '还原窗口' : '最大化'}
+              >
+                {desktop.isMaximized ? (
+                  <Copy size={11.5} strokeWidth={1.5} />
+                ) : (
+                  <Square size={11} strokeWidth={1.5} />
+                )}
+              </button>
+              <button
+                type="button"
+                className="win-ctrl-btn is-close"
+                onClick={desktop.closeToTray}
+                aria-label="最小化到系统托盘"
+                title="最小化到系统托盘（后台继续播放）"
+              >
+                <X size={14} strokeWidth={1.5} />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </header>
+  );
+};

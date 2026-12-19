@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+release/
+desktop/bin/
+desktop/obj/
+desktop/data/
+
+# Local / runtime data
+*.log
+.DS_Store
+Thumbs.db
