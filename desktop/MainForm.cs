@@ -341,7 +341,7 @@ internal sealed class MainForm : Form
 
     private void UpdateClientTopGripPadding()
     {
-        if (WindowState == FormWindowState.Maximized)
+        if (_mini || WindowState == FormWindowState.Maximized)
         {
             Padding = Padding.Empty;
         }
@@ -578,6 +578,8 @@ internal sealed class MainForm : Form
             Bounds = new Rectangle(KeepOnScreen(position, size, area), size);
             MaximumSize = MinimumSize = size;
             TopMost = _miniPinned;
+            UpdateClientTopGripPadding();
+            NativeMethods.UpdateCornerPreference(Handle, WindowState != FormWindowState.Maximized);
             ResetMiniOpacity();
         }
         else
@@ -593,6 +595,8 @@ internal sealed class MainForm : Form
             _normalBounds.Location = KeepOnScreen(_normalBounds.Location, _normalBounds.Size, work);
             Bounds = _normalBounds;
             if (_restoreMaximized) WindowState = FormWindowState.Maximized;
+            UpdateClientTopGripPadding();
+            NativeMethods.UpdateCornerPreference(Handle, WindowState != FormWindowState.Maximized);
         }
         ReportMiniState();
     }

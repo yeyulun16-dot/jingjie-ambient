@@ -1,43 +1,54 @@
 import React, { useEffect, useRef } from 'react';
-import type { MixVolumes, PerformanceMode, ThemeMood } from '../types/mixer';
+import type {
+  MixVolumes,
+  PerformanceMode,
+  ThemeMood,
+  VisualStageMode,
+} from '../types/mixer';
 import { audioEngine } from '../audio';
 import {
-  AtmosphericRenderer,
-  createInitialNormalizedVolumes,
-  stepNormalizedVolumes,
-  type FrameContext,
-} from './visuals/layers';
+  render2DFallbackPhoto,
+  renderHardwareChassisBackdrop,
+} from './visuals/hardwareBackdrop';
 import {
-  cloneAtmosphere,
-  getInitialAtmosphere,
-  resolveTargetAtmosphere,
-  stepAtmosphere,
-} from './visuals/palettes';
-import { createVisualTextures } from './visuals/textures';
+  resolveScenePlateUrl,
+  ScenePlateCache,
+  type LoadedPlate,
+} from './visuals/scenePlates';
+import {
+  WebGLWindowRenderer,
+  type WebGLFrameUniforms,
+} from './visuals/webglWindow';
 
 export interface AmbientCanvasProps {
   mood: ThemeMood;
+  activePresetId?: string | null;
   volumes: MixVolumes;
   warmth: number; // 0..100 (low = warmer/softer, high = crisper)
   isPlaying: boolean;
   isZen?: boolean;
+  visualMode?: VisualStageMode; // 'window' (default) | 'hardware'
+  customPhotoUrl?: string | null; // user-imported custom local photo URL/DataURL
   quality?: PerformanceMode; // 'static' | 'eco' | 'smooth', default 'eco'
   isBackgroundHidden?: boolean; // true when minimized to system tray or hidden
 }
 
 interface LivePropsState {
   mood: ThemeMood;
+  activePresetId: string | null;
   volumes: MixVolumes;
   warmth: number;
   isPlaying: boolean;
   isZen: boolean;
+  visualMode: VisualStageMode;
+  customPhotoUrl: string | null;
   quality: PerformanceMode;
   isBackgroundHidden: boolean;
 }
 
 interface EngineController {
-  handleQualityOrVisibilityChange: () => void;
-  onVisualPropsChanged: () => void;
+  handleModeQualityOrVisibilityChange: () => void;
+  handleVisualStateChange: () => void;
 }
 
 const WRAPPER_STYLE: React.CSSProperties = {
@@ -49,89 +60,127 @@ const WRAPPER_STYLE: React.CSSProperties = {
   backgroundColor: '#0A0B0E',
 };
 
-const CANVAS_STYLE: React.CSSProperties = {
+const CANVAS_FILL_STYLE: React.CSSProperties = {
+  position: 'absolute',
+  inset: 0,
   width: '100%',
   height: '100%',
   display: 'block',
 };
 
-function getDprCap(quality: PerformanceMode): number {
+const CROSSFADE_DURATION_SEC = 1.1;
+
+function getDprCap(quality: PerformanceMode, visualMode: VisualStageMode): number {
+  if (visualMode === 'hardware') return 1.5;
   if (quality === 'eco') return 1.25;
   if (quality === 'static') return 1.5;
-  return 2;
+  return 2.0;
+}
+
+function clamp01(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function smoothstep01(t: number): number {
+  const c = clamp01(t);
+  return c * c * (3 - 2 * c);
 }
 
 export const AmbientCanvas: React.FC<AmbientCanvasProps> = ({
   mood,
+  activePresetId = null,
   volumes,
   warmth,
   isPlaying,
   isZen = false,
+  visualMode = 'window',
+  customPhotoUrl = null,
   quality = 'eco',
   isBackgroundHidden = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const surface2dCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const controllerRef = useRef<EngineController | null>(null);
 
   const liveRef = useRef<LivePropsState>({
     mood,
+    activePresetId,
     volumes,
     warmth,
     isPlaying,
     isZen,
+    visualMode,
+    customPhotoUrl,
     quality,
     isBackgroundHidden,
   });
 
   liveRef.current.mood = mood;
+  liveRef.current.activePresetId = activePresetId ?? null;
   liveRef.current.volumes = volumes;
   liveRef.current.warmth = warmth;
   liveRef.current.isPlaying = isPlaying;
   liveRef.current.isZen = isZen;
+  liveRef.current.visualMode = visualMode;
+  liveRef.current.customPhotoUrl = customPhotoUrl ?? null;
   liveRef.current.quality = quality;
   liveRef.current.isBackgroundHidden = isBackgroundHidden;
 
   useEffect(() => {
-    const canvas = canvasRef.current;
     const container = containerRef.current;
-    if (!canvas || !container) return;
+    const glCanvas = glCanvasRef.current;
+    const surface2dCanvas = surface2dCanvasRef.current;
+    if (!container || !glCanvas || !surface2dCanvas) return;
 
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) return;
-
-    const textures = createVisualTextures(ctx);
-    const renderer = new AtmosphericRenderer();
-
-    const initialProps = liveRef.current;
-    const currentAtmo = getInitialAtmosphere(initialProps.mood);
-    const targetAtmo = cloneAtmosphere(currentAtmo);
-    resolveTargetAtmosphere(initialProps.mood, initialProps.volumes, currentAtmo);
-    resolveTargetAtmosphere(initialProps.mood, initialProps.volumes, targetAtmo);
-
-    const currentVols = createInitialNormalizedVolumes(initialProps.volumes);
+    const ctx2d = surface2dCanvas.getContext('2d', { alpha: false });
+    let glRenderer = WebGLWindowRenderer.create(glCanvas);
+    const plateCache = new ScenePlateCache();
 
     let width = Math.max(1, container.clientWidth || window.innerWidth);
     let height = Math.max(1, container.clientHeight || window.innerHeight);
-    let currentAppliedDpr = 0;
+    let appliedGlDpr = 0;
+    let applied2dDpr = 0;
 
     let animId = 0;
-    let staticFrameId = 0;
-    let hasDrawnOnce = false;
+    let singleFrameId = 0;
+    let hasDrawnWindowOnce = false;
+    let isUnmounted = false;
 
+    // Plate cross-dissolve state
+    let currentPlate: LoadedPlate | null = null;
+    let prevPlate: LoadedPlate | null = null;
+    let desiredUrl = '';
+    let loadSerial = 0;
+    let mixRaw = 1.0;
+
+    // Smoothed physical optical parameters
+    const initProps = liveRef.current;
+    const calcTargetRain = (v: MixVolumes): number =>
+      clamp01(Math.max(v.rain ?? 0, (v.rainRoof ?? 0) * 0.88) / 100);
+
+    let smoothedRain = calcTargetRain(initProps.volumes);
+    let smoothedWind = clamp01((initProps.volumes.wind ?? 0) / 100);
+    let smoothedFire = clamp01((initProps.volumes.fireplace ?? 0) / 100);
+    let smoothedWarmth = Number.isFinite(initProps.warmth) ? initProps.warmth : 60;
+    let smoothedZen = initProps.isZen ? 1 : 0;
+    let smoothedPlaying = initProps.isPlaying ? 1 : 0;
+    let smoothedEnergy = 0;
+
+    // Restrained distant thunder cloud-exposure swell state
+    let thunderLevel = 0;
+    let thunderCooldown = 5.5;
+    let thunderSecondaryPending = false;
+    let thunderSecondaryTimer = 0;
+
+    // Damped mouse depth parallax (-1..1)
     let targetPx = 0;
     let targetPy = 0;
     let smoothedPx = 0;
     let smoothedPy = 0;
 
-    let smoothedEnergy = 0;
-    let smoothedWarmth = Number.isFinite(initialProps.warmth) ? initialProps.warmth : 60;
-    let smoothedZen = initialProps.isZen ? 1 : 0;
-    let smoothedTimeScale = initialProps.isPlaying ? 1.0 : 0.36;
-
-    // Seed visualTime slightly past 0 so static stills show organic balanced wave/firefly phases
-    let visualTime = 4.2;
-    let realTime = 4.2;
+    let visualTime = 6.0;
     let lastDrawTimestamp = performance.now();
 
     const reducedMotionQuery =
@@ -149,221 +198,403 @@ export const AmbientCanvas: React.FC<AmbientCanvasProps> = ({
       }
     };
 
-    const cancelStaticFrame = () => {
-      if (staticFrameId !== 0) {
-        window.cancelAnimationFrame(staticFrameId);
-        staticFrameId = 0;
+    const cancelSingleFrame = () => {
+      if (singleFrameId !== 0) {
+        window.cancelAnimationFrame(singleFrameId);
+        singleFrameId = 0;
       }
     };
 
-    // Reusable frame context object (zero per-frame heap allocations)
-    const frame: FrameContext = {
-      ctx,
+    const syncCanvasVisibilityDom = () => {
+      const useHardware = liveRef.current.visualMode === 'hardware';
+      const useWebGL = !useHardware && glRenderer !== null;
+      glCanvas.style.display = useWebGL ? 'block' : 'none';
+      surface2dCanvas.style.display = useWebGL ? 'none' : 'block';
+    };
+
+    const resize = () => {
+      const props = liveRef.current;
+      const dprCap = getDprCap(props.quality, props.visualMode);
+      const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
+      width = Math.max(1, container.clientWidth || window.innerWidth);
+      height = Math.max(1, container.clientHeight || window.innerHeight);
+
+      const pixelW = Math.max(1, Math.floor(width * dpr));
+      const pixelH = Math.max(1, Math.floor(height * dpr));
+
+      if (props.visualMode === 'hardware' || glRenderer === null) {
+        if (
+          surface2dCanvas.width !== pixelW ||
+          surface2dCanvas.height !== pixelH ||
+          applied2dDpr !== dpr
+        ) {
+          surface2dCanvas.width = pixelW;
+          surface2dCanvas.height = pixelH;
+          applied2dDpr = dpr;
+          hasDrawnWindowOnce = false;
+        }
+        if (ctx2d) {
+          ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+      }
+
+      if (glRenderer !== null) {
+        const glCap = getDprCap(props.quality, 'window');
+        const glDpr = Math.min(window.devicePixelRatio || 1, glCap);
+        const glW = Math.max(1, Math.floor(width * glDpr));
+        const glH = Math.max(1, Math.floor(height * glDpr));
+        if (glCanvas.width !== glW || glCanvas.height !== glH || appliedGlDpr !== glDpr) {
+          glCanvas.width = glW;
+          glCanvas.height = glH;
+          appliedGlDpr = glDpr;
+          hasDrawnWindowOnce = false;
+        }
+      }
+    };
+
+    // Reusable uniforms struct (zero per-frame allocations)
+    const uniforms: WebGLFrameUniforms = {
       width,
       height,
       time: visualTime,
-      realTime,
-      dt: 0,
-      realDt: 0,
-      energy: 0,
+      mix: 1.0,
+      rain: smoothedRain,
+      wind: smoothedWind,
+      fire: smoothedFire,
+      thunder: 0,
       warmth: smoothedWarmth,
-      zenFactor: smoothedZen,
-      density: initialProps.quality === 'eco' ? 0.68 : 1.0,
+      zen: smoothedZen,
+      energy: 0,
+      isPlaying: smoothedPlaying,
       px: 0,
       py: 0,
-      atmo: currentAtmo,
-      vol: currentVols,
-      textures,
     };
 
-    const renderStaticStill = () => {
-      staticFrameId = 0;
+    const drawWindowFrame = () => {
+      const easedMix = smoothstep01(mixRaw);
+      if (glRenderer) {
+        uniforms.width = width;
+        uniforms.height = height;
+        uniforms.time = visualTime;
+        uniforms.mix = easedMix;
+        uniforms.rain = smoothedRain;
+        uniforms.wind = smoothedWind;
+        uniforms.fire = smoothedFire;
+        uniforms.thunder = thunderLevel;
+        uniforms.warmth = smoothedWarmth;
+        uniforms.zen = smoothedZen;
+        uniforms.energy = smoothedEnergy;
+        uniforms.isPlaying = smoothedPlaying;
+        uniforms.px = smoothedPx;
+        uniforms.py = smoothedPy;
+        glRenderer.render(uniforms);
+      } else if (ctx2d) {
+        render2DFallbackPhoto(
+          ctx2d,
+          width,
+          height,
+          prevPlate ? prevPlate.image : null,
+          currentPlate ? currentPlate.image : null,
+          easedMix,
+          smoothedWarmth,
+          smoothedZen,
+          smoothedPx,
+          smoothedPy,
+        );
+      }
+      hasDrawnWindowOnce = true;
+    };
+
+    const paintSingleFrame = () => {
+      singleFrameId = 0;
       if (isEffectivelyHidden()) return;
       const props = liveRef.current;
 
-      // Snap cleanly to target mood/volumes/warmth/zen with zero stale transition lag
-      resolveTargetAtmosphere(props.mood, props.volumes, currentAtmo);
-      resolveTargetAtmosphere(props.mood, props.volumes, targetAtmo);
-      stepNormalizedVolumes(currentVols, props.volumes, 1);
+      syncCanvasVisibilityDom();
 
-      const clampedWarmth = Number.isFinite(props.warmth)
+      if (props.visualMode === 'hardware') {
+        if (ctx2d) {
+          renderHardwareChassisBackdrop(ctx2d, width, height, props.warmth);
+        }
+        return;
+      }
+
+      // Window mode static frame: snap cleanly to target photograph & optical parameters
+      smoothedRain = calcTargetRain(props.volumes);
+      smoothedWind = clamp01((props.volumes.wind ?? 0) / 100);
+      smoothedFire = clamp01((props.volumes.fireplace ?? 0) / 100);
+      smoothedWarmth = Number.isFinite(props.warmth)
         ? Math.max(0, Math.min(100, props.warmth))
         : 60;
-      smoothedWarmth = clampedWarmth;
       smoothedZen = props.isZen ? 1 : 0;
+      smoothedPlaying = props.isPlaying ? 1 : 0;
+      smoothedEnergy = props.isPlaying ? 0.14 : 0;
+      thunderLevel = 0;
       smoothedPx = 0;
       smoothedPy = 0;
       targetPx = 0;
       targetPy = 0;
+      mixRaw = 1.0;
 
-      frame.width = width;
-      frame.height = height;
-      frame.time = visualTime;
-      frame.realTime = realTime;
-      frame.dt = 0;
-      frame.realDt = 0;
-      frame.energy = props.isPlaying ? 0.14 : 0.04;
-      frame.warmth = smoothedWarmth;
-      frame.zenFactor = smoothedZen;
-      frame.density = 1.0; // Full detail on single-frame painting (0% ongoing GPU cost)
-      frame.px = 0;
-      frame.py = 0;
-
-      renderer.render(frame);
-      hasDrawnOnce = true;
+      drawWindowFrame();
     };
 
-    const requestStaticPaint = () => {
-      if (isEffectivelyHidden() || staticFrameId !== 0) return;
-      staticFrameId = window.requestAnimationFrame(renderStaticStill);
+    const requestSinglePaint = () => {
+      if (isEffectivelyHidden() || singleFrameId !== 0) return;
+      singleFrameId = window.requestAnimationFrame(paintSingleFrame);
+    };
+
+    const ensureDesiredPlateLoaded = () => {
+      const props = liveRef.current;
+      if (props.visualMode === 'hardware') return;
+
+      const nextUrl = resolveScenePlateUrl(
+        props.mood,
+        props.activePresetId,
+        props.volumes,
+        props.customPhotoUrl,
+      );
+      if (nextUrl === desiredUrl && currentPlate !== null) return;
+      desiredUrl = nextUrl;
+
+      const applyPlate = (plate: LoadedPlate) => {
+        if (isUnmounted) return;
+        const isFirst = currentPlate === null;
+        const isSame = currentPlate !== null && currentPlate.url === plate.url;
+        if (isSame) return;
+
+        const isStatic = liveRef.current.quality === 'static';
+        prevPlate = isFirst ? plate : currentPlate;
+        currentPlate = plate;
+
+        if (glRenderer) {
+          glRenderer.setNextPlate(plate.image, plate.aspect, isFirst || isStatic);
+        }
+
+        mixRaw = isFirst || isStatic ? 1.0 : 0.0;
+        hasDrawnWindowOnce = false;
+
+        if (!isEffectivelyHidden() && liveRef.current.visualMode === 'window') {
+          if (isStatic) {
+            requestSinglePaint();
+          } else if (animId === 0) {
+            lastDrawTimestamp = performance.now();
+            animId = window.requestAnimationFrame(tick);
+          }
+        }
+      };
+
+      const cached = plateCache.getLoaded(nextUrl);
+      if (cached) {
+        applyPlate(cached);
+        return;
+      }
+
+      const token = ++loadSerial;
+      void plateCache.load(nextUrl).then((plate) => {
+        if (isUnmounted || token !== loadSerial) return;
+        if (plate) {
+          applyPlate(plate);
+          return;
+        }
+        // Safe fallback to built-in mood photograph if a custom photo URL fails
+        if (props.customPhotoUrl) {
+          const fallbackUrl = resolveScenePlateUrl(
+            props.mood,
+            props.activePresetId,
+            props.volumes,
+            null,
+          );
+          void plateCache.load(fallbackUrl).then((fb) => {
+            if (!isUnmounted && token === loadSerial && fb) {
+              applyPlate(fb);
+            }
+          });
+        }
+      });
     };
 
     const tick = (now: number) => {
       animId = 0;
       const props = liveRef.current;
-      if (isEffectivelyHidden() || props.quality === 'static') {
+      if (
+        isEffectivelyHidden() ||
+        props.visualMode === 'hardware' ||
+        props.quality === 'static'
+      ) {
         return;
       }
 
-      // Enforce per-tier frame-rate cap cleanly (30/12fps in eco, 60/24fps in smooth)
+      const isDissolving = mixRaw < 0.999;
       const minIntervalMs =
         props.quality === 'eco'
-          ? props.isPlaying
+          ? props.isPlaying || isDissolving
             ? 1000 / 30
             : 1000 / 12
-          : props.isPlaying
+          : props.isPlaying || isDissolving
             ? 1000 / 62
             : 1000 / 24;
 
       const elapsedMs = now - lastDrawTimestamp;
-      if (hasDrawnOnce && elapsedMs < minIntervalMs - 1.5) {
+      if (hasDrawnWindowOnce && elapsedMs < minIntervalMs - 1.5) {
         animId = window.requestAnimationFrame(tick);
         return;
       }
 
       lastDrawTimestamp = now;
-      hasDrawnOnce = true;
-
-      // Clamp to 120ms so 12fps paused frames keep exact natural motion while tab restores never jump
       const rawDt = elapsedMs * 0.001;
       const realDt = rawDt > 0 ? Math.min(rawDt, 0.12) : 0.016;
 
       const reduceMotion = reducedMotionQuery?.matches ?? false;
-      const targetScale = reduceMotion ? 0.14 : props.isPlaying ? 1.0 : 0.36;
-
-      const scaleAlpha = 1 - Math.exp(-3.2 * realDt);
-      const colorAlpha = 1 - Math.exp(-2.1 * realDt);
-      const volAlpha = 1 - Math.exp(-4.2 * realDt);
-      const energyAlpha = 1 - Math.exp(-5.0 * realDt);
-      const parallaxAlpha = 1 - Math.exp(-3.4 * realDt);
-
-      smoothedTimeScale += (targetScale - smoothedTimeScale) * scaleAlpha;
-      const dt = realDt * smoothedTimeScale;
+      const timeScale = reduceMotion ? 0.15 : props.isPlaying ? 1.0 : 0.32;
+      const dt = realDt * timeScale;
       visualTime += dt;
-      realTime += realDt;
+
+      // Advance 1.1s cinema cross-dissolve smoothly
+      if (mixRaw < 1.0) {
+        mixRaw = Math.min(1.0, mixRaw + realDt / CROSSFADE_DURATION_SEC);
+      }
+
+      // Exponential smoothing for optical parameters
+      const paramAlpha = 1 - Math.exp(-4.0 * realDt);
+      const parallaxAlpha = 1 - Math.exp(-3.4 * realDt);
+      const energyAlpha = 1 - Math.exp(-5.0 * realDt);
+
+      const targetRain = calcTargetRain(props.volumes);
+      const targetWind = clamp01((props.volumes.wind ?? 0) / 100);
+      const targetFire = clamp01((props.volumes.fireplace ?? 0) / 100);
+      const targetWarmth = Number.isFinite(props.warmth)
+        ? Math.max(0, Math.min(100, props.warmth))
+        : 60;
+      const targetZen = props.isZen ? 1 : 0;
+      const targetPlay = props.isPlaying ? 1 : 0;
+
+      smoothedRain += (targetRain - smoothedRain) * paramAlpha;
+      smoothedWind += (targetWind - smoothedWind) * paramAlpha;
+      smoothedFire += (targetFire - smoothedFire) * paramAlpha;
+      smoothedWarmth += (targetWarmth - smoothedWarmth) * paramAlpha;
+      smoothedZen += (targetZen - smoothedZen) * paramAlpha;
+      smoothedPlaying += (targetPlay - smoothedPlaying) * paramAlpha;
+
+      const rawEnergy = props.isPlaying ? audioEngine.getEnergyLevel() : 0;
+      smoothedEnergy += (rawEnergy - smoothedEnergy) * energyAlpha;
 
       const desiredPx = reduceMotion ? 0 : targetPx;
       const desiredPy = reduceMotion ? 0 : targetPy;
       smoothedPx += (desiredPx - smoothedPx) * parallaxAlpha;
       smoothedPy += (desiredPy - smoothedPy) * parallaxAlpha;
 
-      const levels = audioEngine.getVisualLevels(props.volumes);
-      resolveTargetAtmosphere(props.mood, levels, targetAtmo);
-      stepAtmosphere(currentAtmo, targetAtmo, colorAlpha);
-      stepNormalizedVolumes(currentVols, levels, volAlpha);
+      // Rare restrained natural thunder cloud-exposure swell
+      const thunderAmt = clamp01((props.volumes.thunder ?? 0) / 100);
+      if (thunderAmt <= 0.02) {
+        thunderLevel *= Math.exp(-realDt * 5.0);
+        thunderSecondaryPending = false;
+      } else {
+        thunderLevel *= Math.exp(-realDt * 3.2);
+        if (thunderSecondaryPending) {
+          thunderSecondaryTimer -= realDt;
+          if (thunderSecondaryTimer <= 0) {
+            thunderSecondaryPending = false;
+            thunderLevel = Math.max(thunderLevel, (0.32 + Math.random() * 0.28) * thunderAmt);
+          }
+        }
+        thunderCooldown -= dt;
+        if (thunderCooldown <= 0) {
+          thunderCooldown = Math.max(6.0, (17.0 - thunderAmt * 7.5) * (0.65 + Math.random() * 0.7));
+          thunderLevel = (0.4 + Math.random() * 0.35) * thunderAmt;
+          if (Math.random() < 0.6) {
+            thunderSecondaryPending = true;
+            thunderSecondaryTimer = 0.16 + Math.random() * 0.2;
+          }
+        }
+      }
 
-      const targetWarmth = Number.isFinite(props.warmth)
-        ? Math.max(0, Math.min(100, props.warmth))
-        : 60;
-      smoothedWarmth += (targetWarmth - smoothedWarmth) * volAlpha;
-
-      const targetZen = props.isZen ? 1 : 0;
-      smoothedZen += (targetZen - smoothedZen) * scaleAlpha;
-
-      const rawEnergy = props.isPlaying ? audioEngine.getEnergyLevel() : 0;
-      smoothedEnergy += (rawEnergy - smoothedEnergy) * energyAlpha;
-
-      frame.width = width;
-      frame.height = height;
-      frame.time = visualTime;
-      frame.realTime = realTime;
-      frame.dt = dt;
-      frame.realDt = realDt;
-      frame.energy = smoothedEnergy;
-      frame.warmth = smoothedWarmth;
-      frame.zenFactor = smoothedZen;
-      frame.density = props.quality === 'eco' ? 0.68 : 1.0;
-      frame.px = smoothedPx;
-      frame.py = smoothedPy;
-
-      renderer.render(frame);
+      drawWindowFrame();
 
       animId = window.requestAnimationFrame(tick);
     };
 
     const syncLoopState = () => {
+      syncCanvasVisibilityDom();
+
       if (isEffectivelyHidden()) {
-        // Zero-GPU background / tray pause: cancel all RAF work completely
+        // Zero-GPU background / tray pause
         cancelLoop();
-        cancelStaticFrame();
+        cancelSingleFrame();
         targetPx = 0;
         targetPy = 0;
         return;
       }
 
-      if (liveRef.current.quality === 'static') {
+      if (liveRef.current.visualMode === 'hardware') {
         cancelLoop();
-        requestStaticPaint();
+        requestSinglePaint();
         return;
       }
 
-      cancelStaticFrame();
+      ensureDesiredPlateLoaded();
+
+      if (liveRef.current.quality === 'static') {
+        cancelLoop();
+        requestSinglePaint();
+        return;
+      }
+
+      cancelSingleFrame();
       if (animId === 0) {
         lastDrawTimestamp = performance.now();
-        // Force immediate first frame upon resume or mode switch
-        hasDrawnOnce = false;
+        hasDrawnWindowOnce = false;
         animId = window.requestAnimationFrame(tick);
       }
     };
 
-    const resize = () => {
-      const dprCap = getDprCap(liveRef.current.quality);
-      const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
-      const nextW = Math.max(1, container.clientWidth || window.innerWidth);
-      const nextH = Math.max(1, container.clientHeight || window.innerHeight);
-      width = nextW;
-      height = nextH;
-
-      const pixelW = Math.max(1, Math.floor(width * dpr));
-      const pixelH = Math.max(1, Math.floor(height * dpr));
-      const resized =
-        canvas.width !== pixelW || canvas.height !== pixelH || currentAppliedDpr !== dpr;
-
-      if (resized) {
-        canvas.width = pixelW;
-        canvas.height = pixelH;
-        currentAppliedDpr = dpr;
-        hasDrawnOnce = false;
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      if (resized && !isEffectivelyHidden() && liveRef.current.quality === 'static') {
-        requestStaticPaint();
-      }
+    const handleContextLost = (ev: Event) => {
+      ev.preventDefault();
+      cancelLoop();
     };
+
+    const handleContextRestored = () => {
+      glRenderer = WebGLWindowRenderer.create(glCanvas);
+      if (glRenderer && currentPlate) {
+        glRenderer.setNextPlate(currentPlate.image, currentPlate.aspect, true);
+      }
+      resize();
+      syncLoopState();
+    };
+
+    glCanvas.addEventListener('webglcontextlost', handleContextLost, false);
+    glCanvas.addEventListener('webglcontextrestored', handleContextRestored, false);
 
     resize();
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(resize);
+      resizeObserver = new ResizeObserver(() => {
+        resize();
+        if (
+          !isEffectivelyHidden() &&
+          (liveRef.current.visualMode === 'hardware' || liveRef.current.quality === 'static')
+        ) {
+          requestSinglePaint();
+        }
+      });
       resizeObserver.observe(container);
     }
-    window.addEventListener('resize', resize, { passive: true });
+
+    const handleWindowResize = () => {
+      resize();
+      if (
+        !isEffectivelyHidden() &&
+        (liveRef.current.visualMode === 'hardware' || liveRef.current.quality === 'static')
+      ) {
+        requestSinglePaint();
+      }
+    };
 
     const handlePointerMove = (ev: PointerEvent) => {
       if (
         ev.pointerType === 'touch' ||
+        liveRef.current.visualMode === 'hardware' ||
         liveRef.current.quality === 'static' ||
         isEffectivelyHidden()
       ) {
@@ -384,19 +615,26 @@ export const AmbientCanvas: React.FC<AmbientCanvasProps> = ({
       syncLoopState();
     };
 
+    window.addEventListener('resize', handleWindowResize, { passive: true });
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     document.addEventListener('pointerleave', handlePointerReset, { passive: true });
     window.addEventListener('blur', handlePointerReset, { passive: true });
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     controllerRef.current = {
-      handleQualityOrVisibilityChange: () => {
+      handleModeQualityOrVisibilityChange: () => {
         resize();
         syncLoopState();
       },
-      onVisualPropsChanged: () => {
-        if (!isEffectivelyHidden() && liveRef.current.quality === 'static') {
-          requestStaticPaint();
+      handleVisualStateChange: () => {
+        if (isEffectivelyHidden()) return;
+        if (liveRef.current.visualMode === 'hardware') {
+          requestSinglePaint();
+          return;
+        }
+        ensureDesiredPlateLoaded();
+        if (liveRef.current.quality === 'static') {
+          requestSinglePaint();
         }
       },
     };
@@ -404,10 +642,13 @@ export const AmbientCanvas: React.FC<AmbientCanvasProps> = ({
     syncLoopState();
 
     return () => {
+      isUnmounted = true;
       controllerRef.current = null;
       cancelLoop();
-      cancelStaticFrame();
-      window.removeEventListener('resize', resize);
+      cancelSingleFrame();
+      glCanvas.removeEventListener('webglcontextlost', handleContextLost);
+      glCanvas.removeEventListener('webglcontextrestored', handleContextRestored);
+      window.removeEventListener('resize', handleWindowResize);
       window.removeEventListener('pointermove', handlePointerMove);
       document.removeEventListener('pointerleave', handlePointerReset);
       window.removeEventListener('blur', handlePointerReset);
@@ -415,18 +656,20 @@ export const AmbientCanvas: React.FC<AmbientCanvasProps> = ({
       if (resizeObserver) {
         resizeObserver.disconnect();
       }
+      if (glRenderer) {
+        glRenderer.dispose();
+        glRenderer = null;
+      }
     };
   }, []);
 
-  // React immediately when performance tier or background/tray visibility toggles
   useEffect(() => {
-    controllerRef.current?.handleQualityOrVisibilityChange();
-  }, [quality, isBackgroundHidden]);
+    controllerRef.current?.handleModeQualityOrVisibilityChange();
+  }, [visualMode, quality, isBackgroundHidden]);
 
-  // Repaint a single crisp frame in 'static' mode whenever visual state changes
   useEffect(() => {
-    controllerRef.current?.onVisualPropsChanged();
-  }, [mood, volumes, warmth, isZen, isPlaying]);
+    controllerRef.current?.handleVisualStateChange();
+  }, [mood, activePresetId, volumes, warmth, isZen, isPlaying, customPhotoUrl]);
 
   return (
     <div
@@ -435,7 +678,8 @@ export const AmbientCanvas: React.FC<AmbientCanvasProps> = ({
       style={WRAPPER_STYLE}
       aria-hidden="true"
     >
-      <canvas ref={canvasRef} className="ambient-canvas-el" style={CANVAS_STYLE} />
+      <canvas ref={glCanvasRef} className="ambient-canvas-el" style={CANVAS_FILL_STYLE} />
+      <canvas ref={surface2dCanvasRef} className="ambient-canvas-el" style={CANVAS_FILL_STYLE} />
     </div>
   );
 };

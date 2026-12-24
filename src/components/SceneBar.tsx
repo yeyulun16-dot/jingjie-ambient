@@ -2,20 +2,21 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
   ChartNoAxesCombined,
-  PictureInPicture2,
   ChevronLeft,
   ChevronRight,
   Copy,
+  Ellipsis,
   HelpCircle,
   Maximize2,
   Minus,
+  PictureInPicture2,
   Shuffle,
   SlidersHorizontal,
   Square,
   Timer,
   X,
 } from 'lucide-react';
-import type { PerformanceMode, ScenePreset, TimerState } from '../types/mixer';
+import type { PerformanceMode, ScenePreset, TimerState, VisualStageMode } from '../types/mixer';
 import type { DesktopBridgeApi } from '../hooks/useDesktopBridge';
 import { SettingsPopover } from './SettingsPopover';
 
@@ -26,6 +27,8 @@ interface SceneBarProps {
   timer: TimerState;
   isTimerOpen: boolean;
   performanceMode: PerformanceMode;
+  visualMode: VisualStageMode;
+  customPhotoUrl: string | null;
   desktop: DesktopBridgeApi;
   onSelectPreset: (preset: ScenePreset) => void;
   onDeleteCustomPreset: (id: string) => void;
@@ -35,6 +38,8 @@ interface SceneBarProps {
   onEnterZen: () => void;
   onStats: () => void;
   onSetPerformanceMode: (mode: PerformanceMode) => void;
+  onSetVisualMode: (mode: VisualStageMode) => void;
+  onSetCustomPhoto: (dataUrl: string | null) => boolean;
 }
 
 const PERF_MODE_LABELS: Record<PerformanceMode, string> = {
@@ -54,7 +59,7 @@ function isInteractiveHeaderTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   return (
     target.closest(
-      'button, a, input, textarea, select, [role="button"], [role="dialog"], .scene-nav, .shortcuts-popover, .settings-popover'
+      'button, a, input, textarea, select, [role="button"], [role="dialog"], [role="radiogroup"], .scene-nav, .shortcuts-popover, .settings-popover, .visual-mode-rocker'
     ) !== null
   );
 }
@@ -66,6 +71,8 @@ export const SceneBar: React.FC<SceneBarProps> = ({
   timer,
   isTimerOpen,
   performanceMode,
+  visualMode,
+  customPhotoUrl,
   desktop,
   onSelectPreset,
   onDeleteCustomPreset,
@@ -75,8 +82,12 @@ export const SceneBar: React.FC<SceneBarProps> = ({
   onEnterZen,
   onStats,
   onSetPerformanceMode,
+  onSetVisualMode,
+  onSetCustomPhoto,
 }) => {
-  const [openPopover, setOpenPopover] = useState<'none' | 'settings' | 'shortcuts'>('none');
+  const [openPopover, setOpenPopover] = useState<'none' | 'settings' | 'more' | 'shortcuts'>('none');
+  const moreOpen = openPopover === 'more' || openPopover === 'shortcuts';
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
   const [iconLoadFailed, setIconLoadFailed] = useState(false);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -105,7 +116,7 @@ export const SceneBar: React.FC<SceneBarProps> = ({
     };
   }, [updateScrollEdges, curatedPresets.length, customPresets.length]);
 
-  // Scroll only the ribbon. Undoing an edit must not pull a long mobile rack back to the top.
+  // Scroll only the ribbon so undoing/switching doesn't pull a tall mobile viewport
   useEffect(() => {
     const nav = navRef.current;
     const activeEl = nav?.querySelector<HTMLElement>('.scene-link.is-active');
@@ -113,7 +124,10 @@ export const SceneBar: React.FC<SceneBarProps> = ({
     const ribbon = nav.getBoundingClientRect();
     const item = activeEl.getBoundingClientRect();
     if (item.left < ribbon.left + 32 || item.right > ribbon.right - 32) {
-      nav.scrollBy({ left: item.left - ribbon.left - (ribbon.width - item.width) / 2, behavior: 'smooth' });
+      nav.scrollBy({
+        left: item.left - ribbon.left - (ribbon.width - item.width) / 2,
+        behavior: 'smooth',
+      });
     }
   }, [activePresetId]);
 
@@ -128,7 +142,9 @@ export const SceneBar: React.FC<SceneBarProps> = ({
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenPopover('none');
+      if (e.key !== 'Escape') return;
+      if (openPopover !== 'settings') moreButtonRef.current?.focus();
+      setOpenPopover('none');
     };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleEsc);
@@ -137,6 +153,12 @@ export const SceneBar: React.FC<SceneBarProps> = ({
       document.removeEventListener('keydown', handleEsc);
     };
   }, [openPopover]);
+
+  const runMoreAction = (action: () => void) => {
+    setOpenPopover('none');
+    moreButtonRef.current?.focus();
+    action();
+  };
 
   const scrollRibbon = (dir: -1 | 1) => {
     const el = navRef.current;
@@ -206,7 +228,7 @@ export const SceneBar: React.FC<SceneBarProps> = ({
 
         <div className="brand-wordmark-group">
           <h1 className="brand-mark-title">静界</h1>
-          <span className="brand-mark-sub">NOCTURNE CONSOLE</span>
+          <span className="brand-mark-sub">NOCTURNE</span>
         </div>
       </div>
 
@@ -302,33 +324,41 @@ export const SceneBar: React.FC<SceneBarProps> = ({
         )}
       </div>
 
-      {/* Minimal ghost hairline utilities + Native Desktop Window Controls */}
+      {/* Decluttered Architectural Utilities: Dual Rocker -> Core Tools -> System Controls */}
       <div className="header-utilities">
-        <button
-          type="button"
-          className="ghost-util-btn"
-          onClick={onSurpriseMix}
-          title="随机生成和谐氛围组合 (快捷键 R)"
+        {/* Signature 2-Way Hardware Rocker: 实景 | 器物 */}
+        <div
+          className="visual-mode-rocker"
+          role="radiogroup"
+          aria-label="视觉模式切换"
+          title="切换实景视窗与声学器物模式 (快捷键 V)"
         >
-          <Shuffle size={13} strokeWidth={1.5} />
-          <span>随机</span>
-        </button>
-
-        <button
-          type="button"
-          className="ghost-util-btn"
-          onClick={onOpenPresetModal}
-          title="保存当前混音或导入导出备份"
-        >
-          <Bookmark size={13} strokeWidth={1.5} />
-          <span className="util-label-hide-xs">预设</span>
-        </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={visualMode === 'window'}
+            className={`rocker-option${visualMode === 'window' ? ' is-active' : ''}`}
+            onClick={() => onSetVisualMode('window')}
+          >
+            实景
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={visualMode === 'hardware'}
+            className={`rocker-option${visualMode === 'hardware' ? ' is-active' : ''}`}
+            onClick={() => onSetVisualMode('hardware')}
+          >
+            器物
+          </button>
+        </div>
 
         <button
           type="button"
           className={`ghost-util-btn${isTimerOpen || timerActive ? ' is-active' : ''}`}
           onClick={onToggleTimerPanel}
-          title="助眠渐弱定时与专注番茄钟"
+          aria-label={timerActive ? undefined : '定时'}
+          title="助眠渐弱定时、专注番茄钟与一键方案"
         >
           {timerActive ? (
             <>
@@ -342,7 +372,7 @@ export const SceneBar: React.FC<SceneBarProps> = ({
           ) : (
             <>
               <Timer size={13} strokeWidth={1.5} />
-              <span>定时</span>
+              <span className="util-label-hide-xs">定时</span>
             </>
           )}
         </button>
@@ -354,25 +384,26 @@ export const SceneBar: React.FC<SceneBarProps> = ({
           aria-label="专注数据中心"
           title="专注数据中心"
         >
-          <ChartNoAxesCombined size={14} strokeWidth={1.6} />
-          <span className="util-label-hide-xs">统计</span>
+          <ChartNoAxesCombined size={14} strokeWidth={1.5} />
+          <span className="util-label-hide-md">统计</span>
         </button>
 
         <button
           type="button"
           className="ghost-util-btn"
           onClick={onEnterZen}
+          aria-label="进入纯享模式"
           title="进入纯享无干扰模式 (快捷键 F)"
         >
           <Maximize2 size={13} strokeWidth={1.5} />
-          <span className="util-label-hide-xs">纯享</span>
+          <span className="util-label-hide-md">纯享</span>
         </button>
 
-        {/* Performance & Desktop Settings Popover */}
+        {/* Performance, Custom Backdrop & Desktop Settings Popover */}
         <div className="shortcuts-anchor" ref={settingsRef}>
           <button
             type="button"
-            className={`ghost-util-btn${openPopover === 'settings' ? ' is-active' : ''}`}
+            className={`ghost-util-btn icon-util-btn${openPopover === 'settings' ? ' is-active' : ''}`}
             onClick={() =>
               setOpenPopover((prev) => (prev === 'settings' ? 'none' : 'settings'))
             }
@@ -386,31 +417,50 @@ export const SceneBar: React.FC<SceneBarProps> = ({
           {openPopover === 'settings' && (
             <SettingsPopover
               performanceMode={performanceMode}
+              visualMode={visualMode}
+              customPhotoUrl={customPhotoUrl}
               onSelectPerformanceMode={onSetPerformanceMode}
+              onSetCustomPhoto={onSetCustomPhoto}
               desktop={desktop}
             />
           )}
         </div>
 
-        {/* Shortcuts Reference Popover */}
+        {/* Secondary actions and shortcut reference */}
         <div className="shortcuts-anchor" ref={shortcutsRef}>
           <button
+            ref={moreButtonRef}
             type="button"
-            className={`ghost-util-btn${openPopover === 'shortcuts' ? ' is-active' : ''}`}
-            onClick={() =>
-              setOpenPopover((prev) => (prev === 'shortcuts' ? 'none' : 'shortcuts'))
-            }
-            aria-label="快捷键与推子操作指南"
-            aria-expanded={openPopover === 'shortcuts'}
-            title="操控指南"
+            className={`ghost-util-btn icon-util-btn${moreOpen ? ' is-active' : ''}`}
+            onClick={() => setOpenPopover(moreOpen ? 'none' : 'more')}
+            aria-label="更多操作"
+            aria-expanded={moreOpen}
+            title="更多操作"
           >
-            <HelpCircle size={14} strokeWidth={1.5} />
+            <Ellipsis size={18} />
           </button>
+
+          {openPopover === 'more' && (
+            <div className="shortcuts-popover more-actions" role="dialog" aria-label="更多操作">
+              <button type="button" onClick={() => runMoreAction(onSurpriseMix)}>
+                <Shuffle size={15} />随机灵感混音<kbd aria-hidden="true">R</kbd>
+              </button>
+              <button type="button" onClick={() => runMoreAction(onOpenPresetModal)}>
+                <Bookmark size={15} />预设与工作区备份
+              </button>
+              <button type="button" onClick={() => setOpenPopover('shortcuts')}>
+                <HelpCircle size={15} />快捷键与推子操作指南<ChevronRight size={13} />
+              </button>
+            </div>
+          )}
 
           {openPopover === 'shortcuts' && (
             <div className="shortcuts-popover" role="dialog" aria-label="操控指南">
               <div className="shortcuts-head-bar">
-                <p className="shortcuts-heading">REFERENCE</p>
+                <button type="button" autoFocus aria-label="返回更多操作" className="shortcuts-heading"
+                  onClick={() => { setOpenPopover('more'); moreButtonRef.current?.focus(); }}>
+                  <ChevronLeft size={13} />更多操作
+                </button>
                 <span className="shortcuts-subtag">操控指南</span>
               </div>
               <ul className="shortcuts-list">
@@ -421,6 +471,10 @@ export const SceneBar: React.FC<SceneBarProps> = ({
                 <li className="shortcuts-row">
                   <span>全局静音</span>
                   <kbd className="kbd-cap">M</kbd>
+                </li>
+                <li className="shortcuts-row">
+                  <span>切换实景 / 器物</span>
+                  <kbd className="kbd-cap">V</kbd>
                 </li>
                 <li className="shortcuts-row">
                   <span>撤销混音</span>
@@ -485,7 +539,7 @@ export const SceneBar: React.FC<SceneBarProps> = ({
                 aria-label="迷你悬浮窗"
                 title="迷你悬浮窗"
               >
-                <PictureInPicture2 size={15} strokeWidth={1.6} />
+                <PictureInPicture2 size={14} strokeWidth={1.5} />
               </button>
               <button
                 type="button"

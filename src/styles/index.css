@@ -650,6 +650,37 @@ textarea:focus-visible,
   animation: fadeSlideDown 0.2s var(--ease-smooth);
 }
 
+.shortcuts-popover.more-actions {
+  width: min(220px, calc(100vw - 24px));
+  padding: 6px;
+}
+
+.more-actions button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+}
+
+.more-actions button:hover,
+.more-actions button:focus-visible {
+  color: var(--brass-bright);
+  background: rgba(223, 190, 143, 0.09);
+}
+
+.more-actions button > :first-child {
+  color: var(--brass);
+}
+
+.more-actions button > :last-child:not(:first-child) {
+  margin-left: auto;
+  color: var(--text-secondary);
+}
+
 .shortcuts-head-bar {
   display: flex;
   align-items: center;
@@ -660,6 +691,9 @@ textarea:focus-visible,
 }
 
 .shortcuts-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin: 0;
   font-family: var(--font-mono);
   font-size: 0.62rem;
@@ -742,13 +776,18 @@ textarea:focus-visible,
 .hero-meta-line {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   font-family: var(--font-mono);
   font-size: 0.67rem;
   font-weight: 400;
   letter-spacing: 0.22em;
   text-transform: uppercase;
   color: rgba(242, 239, 233, 0.56);
+}
+
+.hero-meta-line > * {
+  white-space: nowrap;
 }
 
 .hero-meta-vbar {
@@ -887,8 +926,10 @@ textarea:focus-visible,
 /* True 0% GPU compositor rest in static mode or when minimized to tray */
 [data-perf='static'] .watch-dial-sweep,
 [data-perf='static'] .watch-dial-aura,
+[data-perf='static'] .hw-capstan-ring.is-spinning .hw-capstan-svg,
 [data-hidden='true'] .watch-dial-sweep,
-[data-hidden='true'] .watch-dial-aura {
+[data-hidden='true'] .watch-dial-aura,
+[data-hidden='true'] .hw-capstan-ring.is-spinning .hw-capstan-svg {
   animation: none !important;
 }
 
@@ -1178,6 +1219,9 @@ textarea:focus-visible,
 }
 
 .collapsed-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-serif);
   font-size: 0.88rem;
   letter-spacing: 0.08em;
@@ -1626,7 +1670,7 @@ textarea:focus-visible,
   font-family: var(--font-mono);
   font-size: 0.5625rem;
   letter-spacing: 0.12em;
-  color: rgba(242, 239, 233, 0.28);
+  color: rgba(242, 239, 233, 0.54);
   line-height: 1;
 }
 
@@ -1828,7 +1872,7 @@ textarea:focus-visible,
   padding: 3px 2px 1px;
   width: 100%;
   border-radius: var(--radius-sm);
-  color: var(--text-muted);
+  color: rgba(242, 239, 233, 0.7);
   transition: color 0.22s ease;
 }
 
@@ -1841,7 +1885,7 @@ textarea:focus-visible,
 }
 
 .channel-label {
-  font-size: 0.72rem;
+  font-size: 0.76rem;
   font-weight: 400;
   letter-spacing: 0.04em;
   white-space: nowrap;
@@ -1857,7 +1901,7 @@ textarea:focus-visible,
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--text-primary);
-  opacity: 0.36;
+  opacity: 0.6;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2683,7 +2727,74 @@ textarea:focus-visible,
   }
 }
 
-@media (max-width: 959px) {
+@media (min-width: 900px) and (max-width: 1200px) {
+  .stage-shell {
+    padding-inline: 18px;
+  }
+
+  .console-strip {
+    flex-wrap: nowrap;
+    padding-inline: 10px;
+  }
+
+  .console-strip,
+  .console-strip-left,
+  .console-strip-right,
+  .console-cat-nav {
+    gap: 8px;
+  }
+
+  .console-strip-right {
+    flex-shrink: 0;
+  }
+
+  .micro-fader-group {
+    gap: 4px;
+  }
+
+  .micro-fader-group .h-slider {
+    width: 66px;
+  }
+
+  .console-active-filter {
+    padding-left: 6px;
+  }
+}
+
+@media (min-width: 900px) and (max-width: 1059px) {
+  .console-cat-count,
+  .micro-tone-word,
+  .micro-icon-btn + .micro-label {
+    display: none;
+  }
+
+  .micro-tone-readout {
+    min-width: 22px;
+  }
+}
+
+@media (min-width: 900px) and (max-height: 749px) {
+  .stage-shell {
+    padding-bottom: 12px;
+  }
+
+  .channel-strip {
+    padding-block: 8px;
+    gap: 5px;
+  }
+
+  .v-fader {
+    height: clamp(76px, calc(100vh - 616px), 108px);
+  }
+}
+
+@media (min-width: 900px) and (max-height: 679px) {
+  .fader-deck-footer {
+    display: none;
+  }
+}
+
+@media (max-width: 899px) {
   .stage-shell {
     padding: 0 18px 18px;
   }
@@ -2796,7 +2907,7 @@ textarea:focus-visible,
     font-size: 0.5rem;
     letter-spacing: 0.06em;
     color: var(--text-primary);
-    opacity: 0.34;
+    opacity: 0.6;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2851,6 +2962,7 @@ textarea:focus-visible,
   }
 
   .settings-popover {
+    right: -27px;
     width: min(286px, calc(100vw - 24px));
   }
 

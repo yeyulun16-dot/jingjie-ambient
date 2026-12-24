@@ -65,6 +65,7 @@ export type TimerMode = 'sleep' | 'pomodoro';
 export type PomodoroPhase = 'focus' | 'break';
 
 export type PerformanceMode = 'static' | 'eco' | 'smooth';
+export type VisualStageMode = 'window' | 'hardware';
 
 export interface TimerState {
   mode: TimerMode;

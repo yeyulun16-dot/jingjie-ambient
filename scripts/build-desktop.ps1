@@ -175,6 +175,25 @@ pause
     # Write UTF-8 without BOM with CRLF line endings so cmd.exe parses every line cleanly
     $batContentCrlf = ($batContent -replace "`r?`n", "`r`n") + "`r`n"
     [System.IO.File]::WriteAllText($shortcutBatPath, $batContentCrlf, (New-Object System.Text.UTF8Encoding($false)))
+
+    # Package spotless portable archive (before restoring any local user data/ directory)
+    $zipPath = Join-Path (Split-Path -Parent $releaseDir) "jingjie-win-x64-portable.zip"
+    if (Test-Path $zipPath) {
+        Remove-Item -Path $zipPath -Force
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::CreateFromDirectory(
+        $releaseDir,
+        $zipPath,
+        [System.IO.Compression.CompressionLevel]::Optimal,
+        $true,
+        [System.Text.Encoding]::UTF8
+    )
+
+    $cleanFiles = Get-ChildItem -Path $releaseDir -Recurse -File
+    $cleanBytes = ($cleanFiles | Measure-Object -Property Length -Sum).Sum
+    $cleanMB = [Math]::Round($cleanBytes / 1MB, 2)
+    $zipMB = [Math]::Round((Get-Item $zipPath).Length / 1MB, 2)
 }
 finally {
     if ($existingDataBackup -and (Test-Path $existingDataBackup)) {
@@ -182,13 +201,10 @@ finally {
     }
 }
 
-$files = Get-ChildItem -Path $releaseDir -Recurse -File
-$totalBytes = ($files | Measure-Object -Property Length -Sum).Sum
-$totalMB = [Math]::Round($totalBytes / 1MB, 2)
-
 Write-Host ""
 Write-Host "=========================================="
 Write-Host " Portable build ready: $releaseDir"
-Write-Host " Total files: $($files.Count)  |  Total size: $totalMB MB"
+Write-Host " Clean app files: $($cleanFiles.Count)  |  Clean app size: $cleanMB MB"
+Write-Host " Portable archive: $zipPath ($zipMB MB)"
 Write-Host "=========================================="
 Get-ChildItem -Path $releaseDir | Select-Object Name, @{N='SizeKB';E={if($_.PSIsContainer){'<DIR>'}else{[Math]::Round($_.Length/1KB,1)}}} | Format-Table -AutoSize

@@ -126,7 +126,7 @@ export const SoundGrid: React.FC<SoundGridProps> = ({
   // Smoothly scroll highlighted channel into view on the 24-channel deck
   useEffect(() => {
     if (!highlightedSoundId || !deckRef.current) return;
-    const attr = window.matchMedia('(max-width: 959px)').matches ? 'data-sound-id-mobile' : 'data-sound-id';
+    const attr = window.matchMedia('(max-width: 899px)').matches ? 'data-sound-id-mobile' : 'data-sound-id';
     const target = deckRef.current.querySelector<HTMLElement>(
       `[${attr}="${highlightedSoundId}"]`
     );
