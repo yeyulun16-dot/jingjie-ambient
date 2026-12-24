@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { MixVolumes, SoundCategory, SoundId, SoundMeta } from '../types/mixer';
 import { SoundCard } from './SoundCard';
+import { androidLayout } from './AndroidControls';
 
 interface SoundGridProps {
   sounds: SoundMeta[];
@@ -35,6 +36,7 @@ export const SoundGrid: React.FC<SoundGridProps> = ({
   onLoadDefaultScene,
 }) => {
   const deckRef = useRef<HTMLDivElement | null>(null);
+  const [pageSize, setPageSize] = useState(0);
   const volumesRef = useRef<MixVolumes>(volumes);
   volumesRef.current = volumes;
   const [hoveredChannel, setHoveredChannel] = useState<{
@@ -78,13 +80,14 @@ export const SoundGrid: React.FC<SoundGridProps> = ({
     const progress = maxScroll > 0 ? scrollLeft / maxScroll : 0;
     const thumbLeftPct = progress * (100 - thumbWidthPct);
 
-    const cardWidth = 124;
+    const cardWidth = (androidLayout && el.querySelector<HTMLElement>('.channel-strip')?.getBoundingClientRect().width) || 124;
+    const perPage = Math.max(1, Math.round(clientWidth / cardWidth));
+    setPageSize(androidLayout && maxScroll > 4 ? perPage : 0);
     const startIdx = Math.min(
       filteredSounds.length,
-      Math.max(1, Math.floor(scrollLeft / cardWidth) + 1)
+      Math.max(1, (androidLayout ? Math.round(scrollLeft / cardWidth) : Math.floor(scrollLeft / cardWidth)) + 1)
     );
-    const visibleCount = Math.max(1, Math.round(clientWidth / cardWidth));
-    const endIdx = Math.min(filteredSounds.length, startIdx + visibleCount - 1);
+    const endIdx = Math.min(filteredSounds.length, startIdx + perPage - 1);
 
     setScrollMeta({
       canLeft: scrollLeft > 4,
@@ -130,10 +133,14 @@ export const SoundGrid: React.FC<SoundGridProps> = ({
     const target = deckRef.current.querySelector<HTMLElement>(
       `[${attr}="${highlightedSoundId}"]`
     );
-    if (target) {
+    if (target && androidLayout && attr === 'data-sound-id' && pageSize) {
+      const deck = deckRef.current;
+      const index = Array.from(deck.querySelectorAll('[data-sound-id]')).indexOf(target);
+      deck.scrollTo({ left: Math.floor(index / pageSize) * deck.clientWidth, behavior: 'smooth' });
+    } else if (target) {
       target.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
-  }, [highlightedSoundId]);
+  }, [highlightedSoundId, pageSize]);
 
   // On scene/surprise switch while viewing "全部 24", auto-scroll deck if no active track is visible
   useEffect(() => {
@@ -175,7 +182,9 @@ export const SoundGrid: React.FC<SoundGridProps> = ({
 
     if (!anyVisible && firstEl) {
       const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
-      const targetLeft = Math.max(0, Math.min(maxScroll, firstLeft - 48));
+      const targetLeft = androidLayout
+        ? Math.floor((firstLeft + 1) / el.clientWidth) * el.clientWidth
+        : Math.max(0, Math.min(maxScroll, firstLeft - 48));
       el.scrollTo({ left: targetLeft, behavior: 'smooth' });
     }
   }, [sceneSwitchSeq, selectedCategory, onlyActive, isScrollableDeck, sounds]);
@@ -282,7 +291,9 @@ export const SoundGrid: React.FC<SoundGridProps> = ({
       {/* Precision Telemetry & 24-Channel Bank Scrub Footer (Desktop) */}
       <div className="fader-deck-footer">
         <div className="deck-telemetry-text" aria-live="polite">
-          {hoveredChannel ? (
+          {androidLayout ? (
+            <span>{isScrollableDeck && pageSize ? '左右滑动切换音轨 · ' : ''}上下拖动调音量 · 轻触名称开关音轨</span>
+          ) : hoveredChannel ? (
             <>
               <span className="deck-telemetry-code tabular-nums">
                 CH {String(hoveredChannel.channelIndex).padStart(2, '0')}
@@ -299,7 +310,24 @@ export const SoundGrid: React.FC<SoundGridProps> = ({
           )}
         </div>
 
-        {isScrollableDeck ? (
+        {androidLayout && isScrollableDeck && pageSize ? (
+          <div className="tablet-banks" role="group" aria-label="音轨分组">
+            {Array.from({ length: Math.ceil(filteredSounds.length / pageSize) }, (_, page) => {
+              const first = page * pageSize;
+              const last = Math.min(first + pageSize, filteredSounds.length) - 1;
+              const start = String(filteredSounds[first].channelIndex).padStart(2, '0');
+              const end = String(filteredSounds[last].channelIndex).padStart(2, '0');
+              const selected = scrollMeta.canRight
+                ? page === Math.round((scrollMeta.startIdx - 1) / pageSize)
+                : last === filteredSounds.length - 1;
+              return <button type="button" key={first} aria-pressed={selected}
+                onClick={() => {
+                  const deck = deckRef.current;
+                  if (deck) deck.scrollTo({ left: page * deck.clientWidth, behavior: 'smooth' });
+                }}>{start} – {end}</button>;
+            })}
+          </div>
+        ) : isScrollableDeck && !androidLayout ? (
           <div className="deck-bank-nav">
             <span className="deck-range-label tabular-nums">
               {String(scrollMeta.startIdx).padStart(2, '0')}–

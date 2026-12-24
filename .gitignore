@@ -7,6 +7,9 @@ release/
 desktop/bin/
 desktop/obj/
 desktop/data/
+android/.signing/
+*.jks
+*.keystore
 
 # Local / runtime data
 *.log

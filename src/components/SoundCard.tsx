@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import type { SoundId, SoundMeta } from '../types/mixer';
 import { SoundIcon } from './IconMap';
+import { androidLayout } from './AndroidControls';
 
 interface SoundCardProps {
   sound: SoundMeta;
@@ -38,6 +39,7 @@ export const SoundCard = React.memo(function SoundCard({
 }: SoundCardProps) {
   const faderRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef<boolean>(false);
+  const touchStart = useRef<{ x: number; y: number; pointer: number; value: number; vertical: boolean } | null>(null);
   const gestureRef = useRef<symbol>();
   const lastDownAtRef = useRef(-Infinity);
   const preClickVolRef = useRef<number>(Math.max(0, Math.min(100, Math.round(volume))));
@@ -79,6 +81,13 @@ export const SoundCard = React.memo(function SoundCard({
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (androidLayout && e.pointerType === 'touch') {
+      // A horizontal swipe may start on the thumb. Wait for the axis before editing.
+      if (!e.isPrimary) return;
+      touchStart.current = { x: e.clientX, y: e.clientY, pointer: e.pointerId, value: volRef.current, vertical: false };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
     const now = performance.now();
@@ -94,12 +103,31 @@ export const SoundCard = React.memo(function SoundCard({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const touch = touchStart.current;
+    if (touch && touch.pointer === e.pointerId) {
+      const dx = Math.abs(e.clientX - touch.x);
+      const dy = touch.y - e.clientY;
+      if (!touch.vertical) {
+        if (Math.max(dx, Math.abs(dy)) < 7) return;
+        if (Math.abs(dy) <= dx * 1.2) {
+          touchStart.current = null;
+          return;
+        }
+        touch.vertical = true;
+        gestureRef.current = Symbol();
+      }
+      const range = Math.max(1, e.currentTarget.clientHeight - 14);
+      const value = touch.value + Math.round(dy * 100 / range);
+      onVolumeChange(sound.id, Math.max(0, Math.min(100, value)), gestureRef.current);
+      return;
+    }
     if (!draggingRef.current) return;
     lastDownAtRef.current = -Infinity;
     updateFromClientY(e.clientY);
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (touchStart.current?.pointer === e.pointerId) touchStart.current = null;
     if (!draggingRef.current) return;
     draggingRef.current = false;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -168,7 +196,7 @@ export const SoundCard = React.memo(function SoundCard({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          onDoubleClick={handleDoubleClick}
+          onDoubleClick={androidLayout ? undefined : handleDoubleClick}
           onKeyDown={handleKeyDown}
         >
           <div className="v-fader-ticks" aria-hidden="true">

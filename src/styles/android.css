@@ -1,0 +1,455 @@
+/* The Android host applies display cutout, navigation and IME insets to the WebView. */
+body { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+button { touch-action: manipulation; }
+.mixer-handle, .handle-resize, .hw-panel-switch, .more-actions button.zen-secondary { display: none; }
+.ghost-util-btn, .icon-util-btn { min-width: 44px; min-height: 46px; justify-content: center; }
+.ghost-util-btn > svg { width: 19px; height: 19px; }
+.rocker-option { height: 40px; min-width: 46px; }
+.scene-link { min-height: 44px; }
+.ghost-util-btn:active, .console-action-btn:active, .handle-drag:active,
+.handle-resize:active, .hw-matrix-cell:active, .channel-h-toggle:active {
+  background-color: #dfbe8f20;
+  color: var(--brass-bright);
+  border-radius: 8px;
+}
+.header-utilities .ghost-util-btn { color: #d4cfc7; }
+.header-utilities .ghost-util-btn.is-active { color: var(--brass-bright); }
+.more-actions button { min-height: 46px; }
+[data-visual="window"] .stage-shell::before {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 95% 34% at 22% var(--text-center, 48%), #05070b9c, #05070b65 48%, transparent);
+}
+.hero-meta-line, .hero-scene-desc, .hero-evo-micro, .hero-scene-title {
+  text-shadow: 0 1px 4px #000, 0 0 14px #0009;
+}
+.hero-scene-desc { color: #f0ece4; text-wrap: balance; }
+.hero-meta-line, .hero-evo-micro { color: #d8d4cc; }
+.hero-evo-micro { min-height: 34px; padding-inline: 6px; }
+.hero-track-chip { background: #0b0d12cc; border-color: #ffffff30; }
+.hero-track-focus { color: var(--ivory); }
+.shortcuts-row { font-size: 13px; line-height: 1.6; white-space: normal; }
+.hero-track-mute { opacity: 0.68; }
+.hero-track-chip { min-height: 30px; }
+.hw-matrix-cell { min-height: 30px; }
+.hw-lever-toggle { min-height: 34px; }
+.settings-popover, .shortcuts-popover { max-height: calc(100dvh - 74px); }
+.settings-popover { right: -48px; }
+.h-slider { min-height: 34px; }
+.h-slider::-webkit-slider-thumb { width: 16px; height: 23px; margin-top: -10px; }
+@media (max-width: 1200px) {
+  .editorial-header .header-utilities { gap: 3px; }
+  .header-utilities .ghost-util-btn { padding-inline: 4px; }
+  .stage-shell { padding-inline: 12px; }
+}
+@media (max-width: 899px) {
+  .stage-shell {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    padding: 0 12px 8px;
+    gap: 8px;
+  }
+  .editorial-header {
+    flex: none;
+    position: relative;
+    z-index: 5;
+    padding-top: 3px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+  .stage-shell main {
+    display: block;
+    min-height: 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    padding: 0;
+    scrollbar-width: none;
+  }
+  .stage-shell .hardware-stage.is-expanded-view { padding: 0; }
+  .hardware-stage .horizon-scope-wrap { flex-shrink: 1; }
+  .stage-shell main.hero-stage {
+    display: flex;
+    justify-content: flex-start;
+    padding: 12px 6px;
+  }
+  .hero-editorial-block { margin-block: auto; }
+  .hero-active-readout { gap: 6px; flex-wrap: wrap; }
+  .hero-scene-title { overflow-wrap: anywhere; }
+  .hardware-deck-slab { padding: 9px; gap: 9px; }
+  .hifi-console { flex: none; display: flex; flex-direction: column; border-radius: 18px; }
+  .hifi-console[data-collapsed="false"] { height: clamp(275px, 48dvh, 520px); }
+  .mixer-handle {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: center;
+    padding: 8px 10px 0;
+    gap: 6px;
+  }
+  .mixer-handle::before {
+    content: '';
+    position: absolute;
+    width: 42px;
+    height: 4px;
+    border-radius: 2px;
+    background: #dfbe8f91;
+    top: 5px;
+    left: calc(50% - 21px);
+    pointer-events: none;
+  }
+  .handle-play {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--brass);
+    color: #201b16;
+  }
+  .handle-drag {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: 48px;
+    padding-inline: 5px;
+    flex: 1;
+    touch-action: none;
+    color: var(--brass-bright);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .handle-drag strong {
+    margin-right: auto;
+    text-align: left;
+    color: var(--ivory);
+    font-size: 15px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .handle-drag svg { flex: none; }
+  .console-strip { padding: 0 12px 6px; flex: none; gap: 2px; min-height: 0; }
+  .console-strip-left, .console-strip-right { width: 100%; gap: 6px; justify-content: space-between; }
+  .console-strip-left { order: 1; }
+  .hifi-console[data-collapsed="true"] .console-strip-left,
+  .hifi-console[data-collapsed="true"] .console-actions,
+  .console-actions .is-collapse { display: none; }
+  .console-actions { width: auto; padding: 0; border: none; }
+  .console-actions .console-action-btn { min-width: 40px; min-height: 38px; }
+  .console-cat-nav { gap: 15px; }
+  .console-cat-btn { font-size: 13px; min-height: 36px; }
+  .console-cat-count { display: none; }
+  .console-active-filter { border: none; padding: 0; min-height: 32px; }
+  .fader-deck-container, .empty-rack-state { overflow-y: auto; overscroll-behavior: contain; min-height: 0; flex: 1; }
+  .channel-h-row { padding: 4px 11px; min-height: 52px; }
+  .channel-h-row .channel-label { font-size: 13px; }
+  .channel-h-row .channel-h-toggle { color: #cfcbc5; }
+  .channel-h-row .h-slider { min-height: 42px; touch-action: pan-y; }
+  .channel-h-index { color: #f2efe993; }
+  .channel-h-toggle { min-height: 40px; }
+  .channel-h-tech { font-size: 9px; }
+  .hw-telemetry-bay { gap: 9px; }
+  .settings-popover { width: min(312px, calc(100vw - 28px)); }
+}
+@media (max-width: 640px) {
+  .editorial-header { gap: 2px; }
+  .brand-lockup { gap: 5px; }
+  .brand-mark-title { font-size: 16px; }
+  .editorial-header .header-utilities { gap: 1px; }
+  .rocker-option { min-width: 44px; font-size: 13px; }
+  .hero-meta-line { font-size: 10px; gap: 6px; letter-spacing: 0.1em; }
+  .hero-meta-rule, .hero-meta-sep { display: none; }
+  .hero-transport-row { gap: 12px; margin-top: 4px; width: 100%; }
+  .hero-editorial-block { width: 100%; }
+  .hero-meta-line { width: 100%; letter-spacing: 0.05em; gap: 5px; }
+  .hero-meta-line .hero-evo-micro { margin-left: auto; }
+  .hero-evo-stage { display: none; }
+  .hero-stage:not(.is-expanded-view) .hero-active-readout {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .hero-stage:not(.is-expanded-view) .hero-track-chip { flex-shrink: 0; padding-inline: 4px; }
+  .hero-stage:not(.is-expanded-view) .hero-track-mute { display: none; }
+  .hero-stage:not(.is-expanded-view) .hero-track-focus { min-height: 32px; padding-inline: 3px; }
+  .hero-active-readout { width: 100%; }
+  .hero-track-focus { padding-inline: 6px; }
+  .hero-track-mute { min-width: 20px; }
+  .console-strip { padding-inline: 10px; }
+  .console-strip-right { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; }
+  .micro-fader-group { gap: 4px; min-width: 0; }
+  .micro-fader-group .h-slider { flex: 1; min-width: 36px; }
+  .micro-tone-word { display: none; }
+  .micro-tone-readout { min-width: 22px; }
+  .console-actions { grid-column: 1 / -1; justify-content: flex-end; }
+  .console-strip-left { flex-wrap: nowrap; }
+  .console-cat-nav { gap: 13px; width: 100%; justify-content: space-between; }
+  .console-active-filter { position: absolute; left: 13px; bottom: 47px; }
+  .console-cat-btn { font-size: 12px; gap: 1px; }
+  .console-cat-dot { display: none; }
+  .hw-vu-bay { gap: 6px; }
+  .vu-housing { padding: 7px 5px; }
+  .vu-ch-code, .vu-peak-label { letter-spacing: 0.03em; font-size: 9px; }
+  .hw-upper-row { grid-template-columns: minmax(0, 1fr) 104px; gap: 7px; }
+  .hw-plaque-meta { font-size: 9px; letter-spacing: 0; }
+  .hw-nameplate { gap: 5px; padding-block: 8px; }
+  .hw-transport-inline { gap: 6px; margin-top: 0; }
+  .hw-transport-inline .horizon-scope-wrap { min-width: 0; overflow: hidden; }
+  .hw-plaque-meta .hero-meta-rule { display: none; }
+  .hw-flywheel-module .hw-module-label { flex-direction: column; gap: 2px; }
+  .hw-flywheel-module { padding: 7px 3px; gap: 4px; }
+  .hw-flywheel-body { flex-direction: column; gap: 4px; }
+  .hw-capstan-ring { height: 48px; width: 48px; }
+  .hw-lever-toggle { padding-inline: 5px; gap: 4px; }
+  .hw-lower-row { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .overlay-backdrop { padding: 8px; }
+  .panel-header { padding: 12px; }
+  .settings-popover { right: -45px; }
+}
+@media (max-width: 405px) {
+  .brand-lockup { display: none; }
+  .editorial-header .header-utilities { grid-column: 1 / -1; justify-content: space-between; gap: 0; }
+  .header-utilities .ghost-util-btn { min-width: clamp(39px, 12.7vw, 48px); }
+  .visual-mode-rocker { padding: 1px; }
+  .header-utilities.has-timer .zen-entry { display: none; }
+  .header-utilities.has-timer .zen-secondary { display: flex; }
+  .micro-icon-btn + .micro-label { display: none; }
+  .util-timer-readout { letter-spacing: 0; font-size: 11px; }
+  .settings-popover { right: -13vw; }
+}
+/* The drag surface always stays visible. Track scrolling is confined to the list. */
+@media (max-width: 899px) and (orientation: portrait) {
+  .stage-shell:has(.hifi-console[data-collapsed="false"]) { --text-center: 30%; }
+  .hifi-console {
+    --sheet-rest: 98px;
+    --sheet-mid: clamp(280px, 48dvh, 520px);
+    --sheet-limit: calc(100dvh - 121px);
+    height: var(--sheet-rest);
+    transition: height 230ms cubic-bezier(.2,.8,.25,1);
+  }
+  .hifi-console[data-collapsed="false"] { height: var(--sheet-mid); }
+  .hifi-console[data-collapsed="false"][data-full="true"] {
+    height: var(--sheet-limit);
+    flex-shrink: 1;
+  }
+  .stage-shell .hifi-console[data-dragging] {
+    height: clamp(var(--sheet-rest), var(--drag-height), var(--sheet-limit));
+    transition: none;
+  }
+  .hifi-console:is([data-dragging], [data-settling]) > :not(.mixer-handle) { pointer-events: none; }
+  .handle-resize {
+    display: grid;
+    place-items: center;
+    min-width: 42px;
+    height: 44px;
+    color: var(--brass-bright);
+  }
+  .stage-shell:has(.hifi-console[data-full="true"]:not([data-dragging])) main {
+    visibility: hidden;
+    padding: 0;
+    flex: 0 1 0;
+  }
+  .stage-shell main.hero-stage:not(.is-expanded-view) { padding-block: 4px; }
+  .hero-stage:not(.is-expanded-view) .hero-scene-desc { line-height: 1.4; }
+  .mixer-handle { touch-action: none; }
+  .console-strip .h-slider { min-height: 34px; }
+  .hifi-console[data-collapsed="true"] .console-strip { padding-bottom: 6px; }
+  .hw-transport-inline { display: none; }
+  .hardware-stage .hw-tube-window { height: 26px; }
+  .hardware-stage .hw-bias-module { gap: 4px; padding-block: 6px; }
+}
+/* Tall tablets have room to keep the meters and the matrix visible together. */
+@media (min-width: 721px) and (max-width: 899px) and (min-height: 1080px) {
+  .stage-shell:has(.hardware-stage) .hifi-console { --sheet-mid: min(495px, 42dvh); }
+  .hardware-stage .vu-glass-window { min-height: clamp(116px, calc(100dvh - 1030px), 245px); }
+  .hardware-stage .hw-matrix-cell { min-height: 34px; }
+  .hardware-stage .hw-cell-num { font-size: 12px; }
+  .hardware-stage .hw-flywheel-module, .hardware-stage .hw-matrix-module { padding-block: 7px; gap: 5px; }
+}
+/* Keep either the meters or all 24 channel buttons in view beside the mixer. */
+@media (max-width: 720px), (max-width: 899px) and (max-height: 1079px) {
+  .hardware-stage:not(.is-expanded-view) .hardware-deck-slab {
+    height: 100%;
+    min-height: 184px;
+    display: grid;
+    grid-template: "tabs evolution" 40px "panel panel" minmax(0, 1fr) / 1fr auto;
+    padding: 6px;
+    gap: 5px;
+  }
+  .hw-panel-switch {
+    grid-area: tabs;
+    display: flex;
+    gap: 3px;
+    align-items: center;
+  }
+  .hardware-stage.is-expanded-view .hw-panel-switch { display: none; }
+  .hw-panel-switch button {
+    border-radius: 7px;
+    min-height: 40px;
+    padding-inline: 12px;
+    font-size: 13px;
+    color: #c2bfbc;
+    border: 1px solid transparent;
+  }
+  .hw-panel-switch button[aria-pressed="true"] {
+    color: var(--brass-bright);
+    border-color: #dfbe8f45;
+    background: linear-gradient(#dfbe8f1f, #dfbe8f10);
+  }
+  .hardware-stage:not(.is-expanded-view) :is(.hw-telemetry-bay, .hw-upper-row, .hw-lower-row) {
+    display: contents;
+  }
+  .hardware-stage:not(.is-expanded-view) :is(.hw-nameplate, .hw-module-label, .hw-bias-module, .hw-capstan-ring) { display: none; }
+  .hardware-stage:not(.is-expanded-view) .hw-flywheel-module {
+    grid-area: evolution;
+    background: none;
+    padding: 0;
+    box-shadow: none;
+    border: 0;
+  }
+  .hardware-stage:not(.is-expanded-view) .hw-lever-toggle {
+    min-height: 40px;
+    padding-inline: 9px;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+  .hardware-stage:not(.is-expanded-view) :is(.hw-vu-bay, .hw-matrix-module) { grid-area: panel; }
+  .hardware-stage:not(.is-expanded-view) .vu-glass-window { min-height: 0; }
+  .hardware-stage:not(.is-expanded-view) .hw-matrix-module { padding: 0; border: 0; }
+  .hardware-stage:not(.is-expanded-view) .hw-led-matrix { height: 100%; grid-template-rows: repeat(4, 1fr); }
+  .hardware-stage:not(.is-expanded-view) .hw-matrix-cell { height: 100%; min-height: 0; border-radius: 6px; }
+  .hardware-stage:not(.is-expanded-view) .hw-cell-num { font-size: 12px; }
+  .hardware-stage:not(.is-expanded-view) [data-panel="vu"] .hw-matrix-module,
+  .hardware-stage:not(.is-expanded-view) [data-panel="matrix"] .hw-vu-bay { display: none; }
+}
+@media (max-width: 640px) and (orientation: portrait) {
+  .hardware-stage.is-expanded-view .hardware-deck-slab {
+    padding: 7px;
+    gap: 6px;
+  }
+  .hardware-stage.is-expanded-view .vu-glass-window { min-height: clamp(90px, 15dvh, 144px); }
+  .hardware-stage.is-expanded-view .hw-telemetry-bay, .hardware-stage.is-expanded-view .hw-lower-row { gap: 6px; }
+  .hardware-stage.is-expanded-view .hw-capstan-ring,
+  .hardware-stage.is-expanded-view .hw-flywheel-module .hw-module-label > :first-child { display: none; }
+  .hardware-stage.is-expanded-view .hw-matrix-module { padding-block: 7px; gap: 6px; }
+  .hardware-stage.is-expanded-view .hw-cell-num { font-size: 11px; }
+  .hardware-stage.is-expanded-view .hw-tube-window { flex: 1; min-width: 34px; max-width: 148px; }
+  .hardware-stage.is-expanded-view .hw-bias-module { flex-direction: row; align-items: center; gap: 8px; }
+  .hardware-stage.is-expanded-view .hw-bias-module:has(.hw-plans-strip) .hw-tube-window { display: none; }
+  .hardware-stage.is-expanded-view .hw-bias-module .hw-module-label { flex: none; }
+  .hardware-stage.is-expanded-view .hw-bias-module:has(.hw-plans-strip) .hw-module-label > :first-child { display: none; }
+  .hardware-stage .hw-plans-strip { min-width: 0; }
+  .hardware-stage.is-expanded-view .hw-lever-label svg { display: none; }
+  .hero-stage:not(.is-expanded-view) .hero-editorial-block { gap: 6px; }
+  .hero-stage:not(.is-expanded-view) .hero-transport-row { margin-top: 0; gap: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hifi-console { transition: none; }
+}
+@media (max-height: 540px) and (max-width: 899px) and (orientation: landscape) {
+  .stage-shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(325px, 47%);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .editorial-header {
+    grid-column: 1 / -1;
+    padding: 0;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto;
+    gap: 12px;
+    min-height: 44px;
+  }
+  .scene-ribbon-viewport { grid-column: auto; order: initial; border-top: none; }
+  .editorial-header .scene-link { min-height: 34px; padding-block: 6px; }
+  .stage-shell main { height: 100%; }
+  .stage-shell .hifi-console { max-height: 100%; margin-block: auto; overflow-y: auto; }
+  .mixer-handle { padding-top: 0; }
+  .mixer-handle::before { display: none; }
+  .console-strip-right { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  .micro-tone-word, .micro-icon-btn + .micro-label, .console-cat-dot { display: none; }
+  .micro-tone-readout { min-width: 22px; }
+  .micro-fader-group { gap: 4px; min-width: 0; }
+  .micro-fader-group .h-slider { flex: 1; min-width: 40px; }
+  .console-actions { margin-left: auto; grid-column: 1 / -1; }
+  .console-active-filter { position: absolute; left: 13px; bottom: 43px; }
+  .console-cat-nav { width: 100%; gap: 10px; justify-content: space-between; }
+  .fader-rack, .fader-rack.is-scrollable-deck, .fader-rack.is-small-subset { grid-template-columns: minmax(0, 1fr); }
+  .vu-glass-window { min-height: 110px; }
+  .hw-upper-row { grid-template-columns: minmax(0, 1fr) 110px; }
+  .hw-lower-row { grid-template-columns: minmax(0, 1fr); }
+  .hw-flywheel-module .hw-module-label { flex-direction: column; }
+  .hw-capstan-ring { display: none; }
+  .hw-flywheel-module { justify-content: center; }
+  .hw-lever-toggle { padding-inline: 4px; gap: 4px; white-space: nowrap; }
+  .hw-lever-label svg { display: none; }
+  .hw-plaque-meta { font-size: 9px; letter-spacing: 0; }
+  .hw-flywheel-body { flex-direction: row; }
+  .hw-transport-inline .horizon-scope-wrap { overflow: hidden; }
+}
+
+/* Wide Android screens use whole banks of vertical faders. */
+@media (min-width: 900px) {
+  .fader-rack:not(.is-scrollable-deck) { grid-template-columns: repeat(auto-fit, minmax(102px, 1fr)); }
+  .fader-rack.is-scrollable-deck {
+    --bank-size: 8;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+  }
+  .fader-rack.is-scrollable-deck .channel-strip {
+    flex: 0 0 calc(100% / var(--bank-size));
+    width: calc(100% / var(--bank-size));
+    padding-inline: 5px;
+  }
+  .deck-paddle-btn, .deck-edge-fade { display: none; }
+  .v-fader { touch-action: pan-x; width: 60px; }
+  .v-fader-groove { height: calc(100% - 14px); }
+  .v-fader-cap { width: 36px; height: 19px; }
+  .channel-strip .channel-label { font-size: 13px; }
+  .channel-tech-tag { font-size: 9px; letter-spacing: .04em; }
+  .channel-index-code, .hw-cell-num { font-size: 11px; }
+  .channel-value-num { font-size: 12px; }
+  .fader-deck-footer { height: 46px; padding-inline: 14px 6px; }
+  .deck-telemetry-text { font-size: 12px; color: #b6b4b1; }
+  .tablet-banks { display: flex; gap: 6px; }
+  .tablet-banks button {
+    font: 12px var(--font-mono);
+    color: #c9c6c2;
+    min-width: 92px;
+    height: 38px;
+    background: #ffffff08;
+    border-radius: 6px;
+    border: 1px solid #ffffff14;
+  }
+  .tablet-banks button[aria-pressed="true"] {
+    color: var(--brass-bright);
+    border-color: #dfbe8f66;
+    background: #dfbe8f1a;
+  }
+  .console-strip { padding-block: 4px; gap: 8px; }
+  .console-actions .console-action-btn { min-height: 38px; min-width: 38px; }
+  .micro-icon-btn, .mini-play-btn { min-height: 40px; min-width: 40px; }
+  .hw-matrix-cell { min-height: 34px; }
+}
+@media (min-width: 900px) and (max-width: 1099px) {
+  .channel-strip:nth-child(8n + 1 of .channel-strip) { scroll-snap-align: start; }
+}
+@media (min-width: 1100px) {
+  .fader-rack.is-scrollable-deck { --bank-size: 12; }
+  .channel-strip:nth-child(12n + 1 of .channel-strip) { scroll-snap-align: start; }
+}
+@media (min-width: 900px) and (max-height: 820px) {
+  .stage-shell { padding-bottom: 10px; }
+  .hardware-stage:not(.is-expanded-view) { padding-block: 7px; }
+  .hardware-deck-slab { padding: 10px; }
+  .hw-telemetry-bay { gap: 8px; }
+  .hw-nameplate, .hw-matrix-module, .hw-bias-module, .hw-flywheel-module { padding-block: 7px; gap: 4px; }
+  .channel-strip { padding-block: 8px; gap: 5px; }
+  .v-fader { height: clamp(78px, calc(100dvh - 654px), 112px); }
+}

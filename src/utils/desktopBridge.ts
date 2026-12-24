@@ -1,3 +1,5 @@
+import packageInfo from '../../package.json' with { type: 'json' };
+
 export interface DesktopStateSyncPayload {
   isPlaying: boolean;
   isMuted: boolean;
@@ -140,7 +142,7 @@ export function parseHostMessage(raw: unknown): HostToWebMessage | null {
           typeof payload.hotkey === 'string' && payload.hotkey.trim().length > 0
             ? payload.hotkey.trim()
             : 'Ctrl+Alt+Space',
-        appVersion: typeof payload.appVersion === 'string' ? payload.appVersion : '1.0.0',
+        appVersion: typeof payload.appVersion === 'string' ? payload.appVersion : packageInfo.version,
       };
 
     case 'host:mini':

@@ -3,6 +3,7 @@ import { AudioLines, Pause, Play, X } from 'lucide-react';
 import { CURATED_PRESETS } from './data/presets';
 import { SOUNDS } from './data/sounds';
 import { useDesktopBridge } from './hooks/useDesktopBridge';
+import { androidLayout, useAndroidPlayback, MixerHandle } from './components/AndroidControls';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useMixerState } from './hooks/useMixerState';
 import { useEvolution } from './hooks/useEvolution';
@@ -120,7 +121,10 @@ export const App: React.FC = () => {
   const [onlyActive, setOnlyActive] = useState(false);
   const [consoleLayout, setConsoleLayout] = useState(loadConsoleLayout);
   const isConsoleCollapsed = consoleLayout[visualMode];
+  const [fullMixer, setFullMixer] = useState(false);
+  useEffect(() => setFullMixer(false), [visualMode]);
   const setIsConsoleCollapsed = useCallback((collapsed: boolean) => {
+    if (collapsed) setFullMixer(false);
     setConsoleLayout(prev => prev[visualMode] === collapsed ? prev : { ...prev, [visualMode]: collapsed });
   }, [visualMode]);
   useEffect(() => saveConsoleLayout(consoleLayout), [consoleLayout]);
@@ -178,7 +182,7 @@ export const App: React.FC = () => {
     (mode: VisualStageMode) => {
       setVisualModeState(mode);
       saveVisualMode(mode);
-      showToast(VISUAL_MODE_TOAST[mode]);
+      if (!androidLayout) showToast(VISUAL_MODE_TOAST[mode]);
     },
     [showToast]
   );
@@ -424,6 +428,18 @@ export const App: React.FC = () => {
       activePresetId,
     });
   }, [syncDesktopState, isPlaying, isMuted, heroTitle, activePresetId]);
+
+  useAndroidPlayback(isPlaying, heroTitle, togglePlay, () => {
+    if (pendingPlan) setPendingPlan(null);
+    else if (statsOpen) setStatsOpen(false);
+    else if (isTimerOpen) setIsTimerOpen(false);
+    else if (isPresetModalOpen) setIsPresetModalOpen(false);
+    else if (isZen) setIsZen(false);
+    else if (fullMixer) setFullMixer(false);
+    else if (!isConsoleCollapsed && window.matchMedia('(max-width: 899px)').matches) setIsConsoleCollapsed(true);
+    else return false;
+    return true;
+  });
 
   if (desktop.isMini) {
     return (
@@ -732,7 +748,11 @@ export const App: React.FC = () => {
         )}
 
         {/* 3. Bottom Jewel-Box 24-Channel Hi-Fi Studio Fader Console */}
-        <section ref={consoleRef} className="hifi-console" aria-label="氛围调音控制台">
+        <section ref={consoleRef} className="hifi-console" aria-label="氛围调音控制台"
+          data-collapsed={isConsoleCollapsed} data-full={fullMixer}>
+          {androidLayout && <MixerHandle collapsed={isConsoleCollapsed} setCollapsed={setIsConsoleCollapsed}
+            full={fullMixer} setFull={setFullMixer}
+            playing={isPlaying} togglePlay={togglePlay} title={heroTitle} />}
           <MasterBar
             sounds={SOUNDS}
             volumes={volumes}

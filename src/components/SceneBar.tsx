@@ -19,6 +19,7 @@ import {
 import type { PerformanceMode, ScenePreset, TimerState, VisualStageMode } from '../types/mixer';
 import type { DesktopBridgeApi } from '../hooks/useDesktopBridge';
 import { SettingsPopover } from './SettingsPopover';
+import { androidLayout } from './AndroidControls';
 
 interface SceneBarProps {
   curatedPresets: ScenePreset[];
@@ -325,7 +326,7 @@ export const SceneBar: React.FC<SceneBarProps> = ({
       </div>
 
       {/* Decluttered Architectural Utilities: Dual Rocker -> Core Tools -> System Controls */}
-      <div className="header-utilities">
+      <div className={`header-utilities${timerActive ? ' has-timer' : ''}`}>
         {/* Signature 2-Way Hardware Rocker: 实景 | 器物 */}
         <div
           className="visual-mode-rocker"
@@ -390,7 +391,7 @@ export const SceneBar: React.FC<SceneBarProps> = ({
 
         <button
           type="button"
-          className="ghost-util-btn"
+          className="ghost-util-btn zen-entry"
           onClick={onEnterZen}
           aria-label="进入纯享模式"
           title="进入纯享无干扰模式 (快捷键 F)"
@@ -442,14 +443,17 @@ export const SceneBar: React.FC<SceneBarProps> = ({
 
           {openPopover === 'more' && (
             <div className="shortcuts-popover more-actions" role="dialog" aria-label="更多操作">
+              {androidLayout && <button type="button" className="zen-secondary" onClick={() => runMoreAction(onEnterZen)}>
+                <Maximize2 size={15} />进入纯享模式
+              </button>}
               <button type="button" onClick={() => runMoreAction(onSurpriseMix)}>
-                <Shuffle size={15} />随机灵感混音<kbd aria-hidden="true">R</kbd>
+                <Shuffle size={15} />随机灵感混音{!androidLayout && <kbd aria-hidden="true">R</kbd>}
               </button>
               <button type="button" onClick={() => runMoreAction(onOpenPresetModal)}>
                 <Bookmark size={15} />预设与工作区备份
               </button>
               <button type="button" onClick={() => setOpenPopover('shortcuts')}>
-                <HelpCircle size={15} />快捷键与推子操作指南<ChevronRight size={13} />
+                <HelpCircle size={15} />{androidLayout ? '触控操作指南' : '快捷键与推子操作指南'}<ChevronRight size={13} />
               </button>
             </div>
           )}
@@ -463,6 +467,15 @@ export const SceneBar: React.FC<SceneBarProps> = ({
                 </button>
                 <span className="shortcuts-subtag">操控指南</span>
               </div>
+              {androidLayout ? (
+                <ul className="shortcuts-list">
+                  <li className="shortcuts-row">在顶部左右滑动，选择场景。</li>
+                  <li className="shortcuts-row">轻触调音台展开或收起。竖屏时再上滑一次可查看更多音轨，下滑返回。</li>
+                  <li className="shortcuts-row">点音轨名称可开关，拖动推子调节音量。</li>
+                  <li className="shortcuts-row">在器物模式轻触通道编号，定位对应音轨。</li>
+                  <li className="shortcuts-row">用系统返回手势退出纯享模式。</li>
+                </ul>
+              ) : <>
               <ul className="shortcuts-list">
                 <li className="shortcuts-row">
                   <span>播放 / 暂停</span>
@@ -508,6 +521,7 @@ export const SceneBar: React.FC<SceneBarProps> = ({
                   <kbd className="kbd-cap">双击推子</kbd>
                 </li>
               </ul>
+              </>}
               {desktop.isDesktop && (
                 <>
                   <div className="shortcuts-divider" />

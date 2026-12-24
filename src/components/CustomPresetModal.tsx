@@ -118,6 +118,10 @@ export const CustomPresetModal: React.FC<CustomPresetModalProps> = ({
 
   const handleDownloadBackup = () => {
     const json = onExportJson();
+    if (window.JingjieHost) {
+      window.JingjieHost.saveJson('静界-场景-' + new Date().toISOString().slice(0, 10) + '.json', json);
+      return;
+    }
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');

@@ -24,6 +24,11 @@ export function BackupPanel({ current, running, onRestore }: {
     try {
       const json = serializeWorkspace(current);
       parseWorkspace(json);
+      if (window.JingjieHost) {
+        window.JingjieHost.saveJson('静界-完整备份-' + new Date().toISOString().slice(0, 10) + '.json', json);
+        setError('');
+        return;
+      }
       const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
       const link = document.createElement('a');
       link.download = '静界-完整备份-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';

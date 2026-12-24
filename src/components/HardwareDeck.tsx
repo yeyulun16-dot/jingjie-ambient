@@ -1,9 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AudioLines, Pause, Play } from 'lucide-react';
 import { audioEngine } from '../audio';
 import type { MixVolumes, PerformanceMode, SoundId, SoundMeta } from '../types/mixer';
 import type { Plan } from '../utils/workspace';
 import { HorizonScope } from './MasterBar';
+import { androidLayout } from './AndroidControls';
 import { rhythm } from './Plans';
 
 interface HardwareDeckProps {
@@ -147,6 +148,7 @@ export const HardwareDeck: React.FC<HardwareDeckProps> = ({
   onToggleChannel,
   onLaunchPlan,
 }) => {
+  const [mobilePanel, setMobilePanel] = useState<'vu' | 'matrix'>('vu');
   const needleLRef = useRef<SVGGElement | null>(null);
   const needleRRef = useRef<SVGGElement | null>(null);
   const peakLRef = useRef<HTMLSpanElement | null>(null);
@@ -460,7 +462,13 @@ export const HardwareDeck: React.FC<HardwareDeckProps> = ({
 
   return (
     <main className={`hardware-stage${isConsoleCollapsed ? ' is-expanded-view' : ''}`} aria-label="声学器物仪表台">
-      <div className="hardware-deck-slab">
+      <div className="hardware-deck-slab" data-panel={mobilePanel}>
+        {androidLayout && (
+          <div className="hw-panel-switch" role="group" aria-label="器物视图">
+            <button type="button" aria-pressed={mobilePanel === 'vu'} onClick={() => setMobilePanel('vu')}>双表盘</button>
+            <button type="button" aria-pressed={mobilePanel === 'matrix'} onClick={() => setMobilePanel('matrix')}>24 通道</button>
+          </div>
+        )}
         {/* LEFT BAY: Dual Ballistic Stereo Analog VU Meters */}
         <div className="hw-vu-bay" aria-label="双声道模拟 VU 电平表">
           {renderVuMeter('CH 1 · LEFT', needleLRef, peakLRef)}
@@ -653,7 +661,7 @@ export const HardwareDeck: React.FC<HardwareDeckProps> = ({
             <div className="hw-matrix-module">
               <div className="hw-module-label">
                 <span>24-CH MATRIX</span>
-                <span className="hw-matrix-hint">点击定位 · 右键开关</span>
+                <span className="hw-matrix-hint">{androidLayout ? '轻触编号定位音轨' : '点击定位 · 右键开关'}</span>
               </div>
               <div className="hw-led-matrix" role="group" aria-label="24 通道状态矩阵">
                 {sounds.map((s, idx) => {

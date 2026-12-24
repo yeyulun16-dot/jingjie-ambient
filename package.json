@@ -1,7 +1,7 @@
 {
   "name": "lumina-ambient-mixer",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "静界 · 白噪音与沉浸氛围混音器 (Lumina Ambient)",
   "type": "module",
   "scripts": {
